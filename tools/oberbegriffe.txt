@@ -1,0 +1,34 @@
+# Oberbegriffe: Ist die Bild-KI unsicher, welches genau es ist, nimmt sie das Wort vor dem Doppelpunkt.
+Vogel: Möwe, Taube, Ente, Schwan, Eule, Papagei, Huhn, Pinguin, Spatz, Rotkehlchen, Meise, Specht, Amsel, Rabe, Adler, Falke, Storch, Reiher, Flamingo, Pelikan, Pfau, Kolibri, Tukan, Strauß, Truthahn, Gans, Küken, Hahn, Vogelschwarm
+Hund: Welpe, Dackel, Golden Retriever, Schäferhund, Bulldogge, Husky, Pudel
+Katze: Kätzchen
+Pferd: Pony, Fohlen, Esel, Reiter
+Blume: Blumen, Rose, Tulpe, Sonnenblume, Kirschblüten, Lilie, Orchidee, Gänseblümchen, Löwenzahn, Lavendel, Mohn, Hortensie, Seerose, Narzissen, Krokusse, Schneeglöckchen, Pfingstrosen, Dahlie, Hibiskus, Magnolie, Geranien, Flieder, Blumenwiese
+Baum: Bäume, Palme, Tannenbaum, Trauerweide, Bonsai, Äste, Ast, Baumstamm, Herbstlaub
+Auto: Oldtimer, Sportwagen, Transporter, Campingbus, Geländewagen, Cabrio, Taxi, Polizeiauto, Rennwagen, Wohnmobil, Lastwagen, Krankenwagen, Feuerwehrauto
+Boot: Segelboot, Schiff, Kanu, Ruderboot, Jacht, Kreuzfahrtschiff, Fähre, Schlauchboot
+Zug: Straßenbahn, U-Bahn, Dampflok, Schnellzug
+Haus: Fachwerkhaus, Villa, Wohnhaus, Reihenhaus, Hütte, Almhütte, Gartenhaus, Scheune, Bauernhof, Baumhaus
+Gebäude: Hochhaus, Bürogebäude, Fabrik, Rathaus, Wolkenkratzer, Fassade, Museum, Schloss
+Turm: Kirchturm, Leuchtturm, Fernsehturm, Wasserturm
+Skulptur: Denkmal, Statue, Engel, Figur, Buddha-Figur
+Obst: Apfel, Bananen, Orangen, Zitronen, Erdbeeren, Melone, Ananas, Kirschen, Blaubeeren, Himbeeren, Pfirsich, Birne, Kiwi, Mango, Weintrauben, Beeren
+Gemüse: Tomaten, Karotte, Gurke, Paprika, Zwiebeln, Kartoffeln, Brokkoli, Mais, Kürbis, Chilis, Knoblauch
+Kuchen: Torte, Käsetorte, Muffins, Pudding
+Kaffee: Espresso, Cappuccino, Tasse
+Glas: Cocktail, Saft, Limonade, Smoothie, Wasserglas, Whisky, Sekt, Wein, Bier
+Nudeln: Spaghetti, Lasagne, Ramen
+Schuhe: Turnschuhe, Stöckelschuhe, Stiefel
+Spielzeug: Puppe, Kuscheltier, Teddy, Actionfigur, Modellauto, Legosteine
+Brille: Sonnenbrille
+Schmuck: Ring, Halskette, Ohrringe
+Uhr: Armbanduhr, Wecker, Sonnenuhr
+Hut: Mütze, Helm
+Kopfhörer: Ohrhörer
+Lampe: Laterne, Glühbirne, Kronleuchter
+Stuhl: Sessel, Bürostuhl, Gamingstuhl, Hocker, Liegestuhl
+Person: Gesicht, Porträt, Selfie, Freunde, Gruppe, Paar, Kind, Baby, Familie, Leser, Redner, Soldat, Spaziergänger, Tänzer, Sänger, Musiker, Sportler, Läufer, Wanderer, Koch
+Wald: Waldweg
+Meer: Wellen, Strand, Küste, Bucht, Klippen
+Berge: Gipfel, Hügel, Gletscher, Tal
+Stadt: Skyline, Dächer, Altstadt, Dorf, Ausblick

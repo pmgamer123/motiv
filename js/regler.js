@@ -2,6 +2,7 @@
 import * as cam from './camera.js';
 import { FILMS, LOOK0, film, shared } from './film.js';
 import { $, el, icon, komma, ruler, seg, put } from './ui.js';
+import { move } from './bewegung.js';
 import { SIZES } from './video.js';
 import { BLENDEN } from './schaerfe.js';
 
@@ -32,7 +33,7 @@ function main() { return el('div', { className: 'tiles' }, ...SHOW[S.mode].map(k
 function paint() { $('tray').querySelectorAll('.tile').forEach(b => { const t = T[b.dataset.k], v = t.v(); put(b.firstChild, t.i()); b.classList.toggle('lit', t.on()); b.lastChild.textContent = v; b.setAttribute('aria-label', v ? `${t.n}, ${v}` : t.n); }); }
 function go(k, quick) { // Kachel öffnen, k leer: zurück zur Übersicht. Die Höhe gleitet mit.
   const t = $('tray'), h0 = t.offsetHeight; at = k || null; const kids = k ? [el('header', {}, el('button', { className: 'round', 'data-i': 'back', innerHTML: icon('back'), ariaLabel: 'Alle Regler', onclick: () => go() }), el('h2', { textContent: T[k].n }), el('span'))].concat(T[k].p()) : [main()];
-  t.replaceChildren(el('div', { className: 'pane' }, ...kids)); paint(); note(); if (quick || !h0 || !t.animate) return; const h1 = t.offsetHeight; if (Math.abs(h1 - h0) > 2) t.animate([{ height: h0 + 'px' }, { height: h1 + 'px' }], { duration: 300, easing: 'cubic-bezier(.3,1.2,.4,1)' });
+  const pane = el('div', { className: 'pane' }, ...kids); go.m?.cancel(); t.replaceChildren(pane); paint(); note(); if (quick || !h0) return; const h1 = t.offsetHeight; if (Math.abs(h1 - h0) > 2) go.m = move(t, [{ height: h0 + 'px' }, { height: h1 + 'px' }], 460); move(pane, [{ opacity: 0, transform: `translateX(${k ? 28 : -28}px)` }, {}], 460);
 }
 // Ohne Angabe: ist das Menü offen?
 export function tray(on, k) {

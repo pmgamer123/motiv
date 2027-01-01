@@ -6,6 +6,7 @@ import { cropSize } from './compose.js';
 import { auge, load as loadAuge } from './auge.js';
 import { search } from './suche.js';
 import { $, el, icon, ico, lens, ruler, ask, toast } from './ui.js';
+import { move, leaves } from './bewegung.js';
 import * as store from './store.js';
 import { load as loadTiefe, rest, depth, at, guess, tiefe as net } from './tiefe.js';
 import { BLENDEN } from './schaerfe.js';
@@ -25,7 +26,8 @@ function draw() {
   cancelAnimationFrame(raf); raf = requestAnimationFrame(() => {
     if (!shot || !small) return; const d = Math.min(2, devicePixelRatio || 1), e = $('easel'), cut = tab === 'schnitt';
     const s = before ? { ...shot, look: { ...LOOK0, seed: shot.look.seed } } : cut ? { ...shot, look: { ...shot.look, frame: 'keiner', date: false } } : shot;
-    mount(lab.render(s, Math.min(1600, Math.max(e.clientWidth, e.clientHeight) * d)), s, $('photo')); fit(); $('orig').hidden = !before;
+    const ph = $('photo'), w0 = ph.offsetWidth, h0 = ph.offsetHeight; mount(lab.render(s, Math.min(1600, Math.max(e.clientWidth, e.clientHeight) * d)), s, ph); fit();
+    const k = Math.max(w0 / ph.offsetWidth, h0 / ph.offsetHeight); if (w0 > 20 && Math.max(Math.abs(w0 - ph.offsetWidth), Math.abs(h0 - ph.offsetHeight)) > 12) move(ph, [{ transform: `scale(${k})`, opacity: .6 }, {}], 420); // neues Format: gleitet auf die neue Größe $('orig').hidden = !before;
     $('grid3').hidden = !cut; if (cut) { const r = $('photo').getBoundingClientRect(), q = e.getBoundingClientRect(); Object.assign($('grid3').style, { left: r.left - q.left + 'px', top: r.top - q.top + 'px', width: r.width + 'px', height: r.height + 'px' }); }
   });
 }
@@ -33,14 +35,20 @@ function fit() { const c = $('photo'), e = $('easel'), k = Math.min((e.clientWid
 function changed() { draw(); $('dkReset').hidden = plain(); }
 const base = s => s.orig || { crop: s.crop, flip: !!s.flip }, plain = () => { const o = base(shot); return copy(shot) === copy({ ...o, rot: 0, look: { ...LOOK0, seed: shot.look.seed } }); };
 
-export async function open(s, back = 'cam') {
-  const my = ++token; shot = s; small = null; before = false; from = back; was = copy(s); hooks.show('dark'); $('photo').width = $('photo').height = 1; $('tool').replaceChildren(); $('dkSave').disabled = true;
-  try { lab = shared(); } catch (e) { console.warn(e); toast('Dieser Browser kann Fotos nicht bearbeiten.'); return hooks.view(s, from); }
+const fitted = (w, h) => { const e = $('easel').getBoundingClientRect(), k = Math.min((e.width - 4) / w, (e.height - 8) / h); return { x: e.left + e.width / 2, y: e.top + e.height / 2, w: w * k, h: h * k }; };
+const around = () => [...$('dark').querySelectorAll('.top,#tool,#tabs')], soon = ms => new Promise(r => setTimeout(r, ms));
+// im: das Bild aus der Ansicht darunter. Es gleitet an seinen Platz, dort übernimmt das Foto zum Bearbeiten.
+export async function open(s, back = 'cam', im) {
+  const my = ++token, D = $('dark'); let land; const own = im && new Promise(ok => { land = ok; }), gone = hooks.show('dark', own).then(() => { D.classList.remove('clear'); }); shot = s; small = null; before = false; from = back; was = copy(s); D.classList.toggle('clear', !!im); around().forEach(e => e.getAnimations().forEach(a => a.cancel())); $('photo').width = $('photo').height = 1; $('photo').style.width = $('photo').style.height = ''; $('tool').replaceChildren(); $('dkSave').disabled = true;
+  const c = im && hooks.contain(im), to = c && fitted(c.w, c.h), fly = im && move(im, [{}, { transform: `translate(${to.x - c.x}px,${to.y - c.y}px) scale(${to.w / c.w})` }], 520, leaves); around().forEach((e, i) => move(e, [{ opacity: 0, transform: i ? 'translateY(26px)' : 'none' }, {}], 520));
+  const back2 = () => { land?.(); hooks.view(s, from); return gone; };
+  try { lab = shared(); } catch (e) { console.warn(e); toast('Dieser Browser kann Fotos nicht bearbeiten.'); return back2(); }
   document.fonts?.load('20px "Instrument Serif"'); document.fonts?.load('700 20px "Courier Prime"');
-  let img; try { img = await load(s.blob); } catch { toast('Das Foto lässt sich nicht öffnen.'); return hooks.view(s, from); } if (my !== token) return;
-  small = shrink(img, 1800); s.w = img.naturalWidth; s.h = img.naturalHeight; lab.source(small); $('dkSave').disabled = false; go('anpassen'); changed();
+  let img; try { img = await load(s.blob); } catch { toast('Das Foto lässt sich nicht öffnen.'); return back2(); } if (my !== token) { land?.(); return gone; } await fly?.done; if (my !== token) { land?.(); return gone; }
+  small = shrink(img, 1800); s.w = img.naturalWidth; s.h = img.naturalHeight; lab.source(small); $('dkSave').disabled = false; go('anpassen'); changed(); move($('tool'), [{ opacity: 0 }, {}], 300);
+  await Promise.race([new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))), soon(300)]); if (land) land(); else move($('photo'), [{ opacity: 0 }, {}], 320); return gone;
 }
-function end() { token++; const s = shot; shot = small = null; hooks.view(s, from); }
+function end() { token++; const s = shot, r = small && $('photo').getBoundingClientRect(); shot = small = null; $('dark').classList.add('clear'); around().forEach(e => move(e, [{}, { opacity: 0 }], 240, leaves)); hooks.view(s, from, r); }
 async function save() {
   if (!shot || !small) return; const s = shot, b = $('dkSave'); if (!dirty()) return end(); b.disabled = true;
   try { const w = JSON.parse(was); s.orig ??= { crop: w.crop, flip: w.flip }; s.saved = false; s.thumb = (await thumbOf(s, small)).blob; if (!await store.put(s)) toast('Speicher voll. Die Änderung gilt nur, bis du die App schließt.'); hooks.saved(s); end(); } catch (e) { console.warn(e); toast('Das hat nicht geklappt. Versuch es noch mal.'); } b.disabled = false;
@@ -48,7 +56,7 @@ async function save() {
 async function cancel() { if (dirty() && await ask('Die Änderungen an diesem Foto gehen verloren.', ['Änderungen verwerfen', 'red']) !== 0) return; if (shot) Object.assign(shot, JSON.parse(was)); end(); }
 
 /* ---------- Werkzeuge ---------- */
-function go(id) { tab = id; const T = $('tabs'); if (!T.children.length) for (const [i, n, p] of TABS) { const b = el('button', { onclick: () => go(i) }); b.innerHTML = icon(p); b.append(el('span', { textContent: n })); b.setAttribute('role', 'tab'); b.dataset.t = i; T.append(b); } T.querySelectorAll('button').forEach(b => { const on = b.dataset.t === tab; b.setAttribute('aria-selected', on); if (on) requestAnimationFrame(() => lens(T, b)); }); tool(); draw(); }
+function go(id) { const way = TABS.findIndex(t => t[0] === id) - TABS.findIndex(t => t[0] === tab); tab = id; const T = $('tabs'); if (!T.children.length) for (const [i, n, p] of TABS) { const b = el('button', { onclick: () => go(i) }); b.innerHTML = icon(p); b.append(el('span', { textContent: n })); b.setAttribute('role', 'tab'); b.dataset.t = i; T.append(b); } T.querySelectorAll('button').forEach(b => { const on = b.dataset.t === tab; b.setAttribute('aria-selected', on); if (on) requestAnimationFrame(() => lens(T, b)); }); tool(); draw(); if (way) move($('tool'), [{ opacity: 0, transform: `translateX(${Math.sign(way) * 28}px)` }, {}], 420); }
 const num = v => String(Math.round(v * 100)).replace('-', '−');
 const chip = (t, on, f, i) => { const b = el('button', { className: 'chip', onclick: f }); if (i) b.innerHTML = icon(i); b.append(el('span', { textContent: t })); if (on !== null) b.setAttribute('aria-pressed', !!on); return b; };
 function tool() { const T = $('tool'), k = shot.look; T.replaceChildren(); ({ anpassen: knobs, effekte: knobs, portrait, looks, rahmen, schnitt })[tab](T, k); }
@@ -107,7 +115,7 @@ async function refind(e) {
       b.lastChild.textContent = 'Moment …'; if (!auge.ready && !await loadAuge()) return toast('Die Bild-KI ist gerade nicht geladen.');
       const c = document.createElement('canvas'); c.width = 768; c.height = Math.round(768 / v); c.getContext('2d').drawImage(small, o.x * small.width, o.y * small.height, F.w * small.width, F.h * small.height, 0, 0, c.width, c.height);
       const r = await search(c, () => { eyes.grab(c, c.width, c.height); const st = eyes.stats(null); return { Ao: v, faces: eyes.detectFaces() || [], objects: eyes.detectObjects() || [], sal: saliency(st), horizon: horizon(st), st }; }).end; found = []; turn = 0; foundFor = key;
-      for (const q of r?.list || []) if (found.length < 4 && q.j.dull < .5 && !found.some(f => Math.abs(f.x - q.crop.x) + Math.abs(f.y - q.crop.y) + Math.abs(f.w - q.crop.w) < .22)) found.push(q.crop);
+      for (const q of r?.list || []) if (found.length < 4 && q.crop.w < .97 && q.j.dull < .5 && !found.some(f => Math.abs(f.x - q.crop.x) + Math.abs(f.y - q.crop.y) + Math.abs(f.w - q.crop.w) < .22)) found.push(q.crop);
     }
     if (s !== shot || tab !== 'schnitt') return; if (!found.length) return toast('Hier passt das ganze Bild am besten.');
     const q = found[turn++ % found.length]; s.rot = 0; s.crop = { x: o.x + q.x * F.w, y: o.y + q.y * F.h, w: q.w * F.w, h: q.h * F.h }; keepIn(); tool(); changed();

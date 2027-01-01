@@ -1,4 +1,5 @@
 // Bausteine der Oberfläche: Symbole, Skala, Auswahl, Aktionsblatt, Meldung.
+import { move, leaves } from './bewegung.js';
 export const $ = id => document.getElementById(id);
 export const limit = (v, a, b) => Math.min(b, Math.max(a, v));
 export const el = (t, p = {}, ...k) => { const e = document.createElement(t); for (const [a, v] of Object.entries(p)) a in e && a !== 'list' ? e[a] = v : e.setAttribute(a, v); e.append(...k.filter(x => x != null && x !== false)); return e; };
@@ -46,7 +47,7 @@ export const ico = (n, name, onclick, cls = 'round glass') => { const b = el('bu
 let tT = 0; export function toast(t) { const e = $('toast'); e.textContent = t; e.classList.add('on'); clearTimeout(tT); tT = setTimeout(() => e.classList.remove('on'), 2200); }
 
 /* ---------- Gleitende Linse hinter der Auswahl ---------- */
-export function lens(box, b) { let l = box.querySelector('.lens'); if (!l) { l = document.createElement('i'); l.className = 'lens'; box.append(l); } if (!b?.offsetWidth) return; const v = `translate(${b.offsetLeft}px,${b.offsetTop}px)`, w = b.offsetWidth + 'px', h = b.offsetHeight + 'px'; if (l.style.transform !== v || l.style.width !== w || l.style.height !== h) Object.assign(l.style, { width: w, height: h, transform: v }); }
+export function lens(box, b) { let l = box.querySelector('.lens'); if (!l) { l = document.createElement('i'); l.className = 'lens'; box.append(l); } if (!b?.offsetWidth) return; const v = `translate(${b.offsetLeft}px,${b.offsetTop}px)`, w = b.offsetWidth + 'px', h = b.offsetHeight + 'px', first = !l.style.width; if (l.style.transform === v && l.style.width === w && l.style.height === h) return; if (first) l.style.transition = 'none'; Object.assign(l.style, { width: w, height: h, transform: v }); if (first) { void l.offsetWidth; l.style.transition = ''; } }
 export function seg(list, cur, pick, cls = '') {
   const g = el('div', { className: 'seg ' + cls, role: 'group' }), B = list.map(([v, t]) => { const b = el('button', { textContent: t }); b.onclick = () => { mark(v); pick(v); }; return b; });
   const mark = v => list.forEach(([x], i) => { B[i].setAttribute('aria-pressed', x === v); if (x === v) requestAnimationFrame(() => lens(g, B[i])); }); g.append(...B); mark(cur); g.mark = mark; return g;
@@ -56,8 +57,8 @@ export function seg(list, cur, pick, cls = '') {
 export function ruler({ name, min, max, value, tick, step = tick, text, on, px = 9, zero = limit(0, min, max) }) {
   const out = el('output'), bar = el('i'), scale = el('div', { className: 'scale' }, bar, el('b')), box = el('div', { className: 'ruler', tabIndex: 0, role: 'slider' }, out, scale); box.setAttribute('aria-label', name); box.setAttribute('aria-valuemin', min); box.setAttribute('aria-valuemax', max);
   Object.assign(bar.style, { width: Math.round((max - min) / tick) * px + 1 + 'px' }); bar.style.setProperty('--px', px + 'px'); bar.style.setProperty('--z', (zero - min) / tick * px + 'px');
-  const go = (v, tell) => { v = limit(v, min, max); v = Math.abs(v - zero) < tick * .7 ? zero : Math.round(v / step) * step; const same = v === value; value = v; out.textContent = text(v); out.classList.toggle('on', Math.abs(v - zero) > step / 2); bar.style.transform = `translateX(${-(v - min) / tick * px}px)`; box.setAttribute('aria-valuenow', +v.toFixed(3)); box.setAttribute('aria-valuetext', out.textContent); if (tell && !same) on(v); };
-  let x0 = null, v0 = 0, last = 0;
+  let x0 = null, v0 = 0, last = 0; // beim Ziehen folgt die Skala dem Finger, sonst gleitet sie
+  const go = (v, tell) => { box.classList.toggle('glide', x0 == null && !Number.isNaN(value)); v = limit(v, min, max); v = Math.abs(v - zero) < tick * .7 ? zero : Math.round(v / step) * step; const same = v === value; value = v; out.textContent = text(v); out.classList.toggle('on', Math.abs(v - zero) > step / 2); bar.style.transform = `translateX(${-(v - min) / tick * px}px)`; box.setAttribute('aria-valuenow', +v.toFixed(3)); box.setAttribute('aria-valuetext', out.textContent); if (tell && !same) on(v); };
   box.addEventListener('pointerdown', e => { if (Date.now() - last < 300) { last = 0; go(zero, true); return; } last = Date.now(); x0 = e.clientX; v0 = value; try { box.setPointerCapture(e.pointerId); } catch { } });
   box.addEventListener('pointermove', e => { if (x0 == null) return; if (Math.abs(e.clientX - x0) > 4) last = 0; go(v0 - (e.clientX - x0) / px * tick, true); });
   for (const n of ['pointerup', 'pointercancel']) box.addEventListener(n, () => { x0 = null; });
@@ -66,8 +67,13 @@ export function ruler({ name, min, max, value, tick, step = tick, text, on, px =
 }
 
 /* ---------- Aktionsblatt von unten ---------- */
-export const covered = () => !!document.querySelector('dialog[open]');
-const drop = (d, done) => { d.onclick = e => e.target === d && d.close(); d.onclose = () => { d.remove(); done?.(); }; document.body.append(d); d.showModal(); d.querySelector('button')?.blur(); return d; };
+export const covered = () => !!document.querySelector('dialog[open]:not(.bye)');
+// Die Antwort gilt sofort, das Blatt gleitet danach hinaus
+const drop = (d, done) => {
+  let out = false; const off = () => { HTMLDialogElement.prototype.close.call(d); d.remove(); };
+  d.close = () => { if (out) return; out = true; d.classList.add('bye'); move(d, [{}, { transform: 'translateY(calc(100% + 40px))' }], 300, leaves).done.then(off); done?.(); };
+  d.oncancel = e => { e.preventDefault(); d.close(); }; d.onclose = () => { d.remove(); if (!out) { out = true; done?.(); } }; d.onclick = e => e.target === d && d.close(); document.body.append(d); d.showModal(); d.querySelector('button')?.blur(); return d;
+};
 export const sheet = (done, ...k) => drop(el('dialog', { className: 'ask glass' }, ...k), done);
 export function ask(text, ...acts) { // acts: [Beschriftung, Art]. Antwort: Nummer oder -1
   return new Promise(ok => {

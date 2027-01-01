@@ -4,6 +4,7 @@ import { FILMS, film } from './film.js';
 import * as store from './store.js';
 import { DIRECT } from './galerie.js';
 import { $, el, icon, ico, ask, toast, komma } from './ui.js';
+import { move, leaves } from './bewegung.js';
 import { SIZES, can } from './video.js';
 
 const set = cam.set, NATIVE = 'switch' in HTMLInputElement.prototype; let hooks = {}; const stack = [];
@@ -40,7 +41,7 @@ const mb = b => b > 1e9 ? komma(b / 1e9) + ' GB' : (b < 1e7 ? komma(b / 1e6) : M
 function privacy() {
   const n = el('small'), v = el('small'), m = el('small'), line = (t, s) => el('div', { className: 'row' }, TEXT(t), s);
   const count = async () => { const L = await store.all(), V = L.filter(s => s.kind === 'video'), z = A => A.reduce((a, s) => a + (s.blob?.size || 0) + (s.thumb?.size || 0), 0); n.textContent = amount(L.length - V.length, z(L) - z(V)); v.textContent = amount(V.length, z(V)); }; count();
-  (async () => { let s = 0; for (const k of await caches?.keys?.() || []) if (k.startsWith('motiv-')) for (const r of await (await caches.open(k)).matchAll()) s += +r.headers.get('content-length') || 0; m.textContent = s ? mb(s) : 'rund 80 MB'; })().catch(() => { m.textContent = 'rund 80 MB'; });
+  (async () => { let s = 0; for (const k of await caches?.keys?.() || []) if (k.startsWith('motiv-')) for (const r of await (await caches.open(k)).matchAll()) s += +r.headers.get('content-length') || 0; m.textContent = s ? mb(s) : 'rund 130 MB'; })().catch(() => { m.textContent = 'rund 130 MB'; });
   return ['Datenschutz und Speicher', [
     group('Deine Bilder', [el('div', { className: 'row text', textContent: 'Die ganze Bilderkennung läuft auf deinem Gerät. Kein Foto, kein Video und kein Kamerabild wird irgendwohin geschickt.' })]),
     group('Speicher', [line('Fotos', n), line('Videos', v), line('App und Bilderkennung', m)], 'Löschst du die App oder ihre Daten, sind die Aufnahmen hier weg. Was du mit dem Pfeil neben dem Auslöser gesichert hast, bleibt in deiner Fotos-App.'),
@@ -49,7 +50,7 @@ function privacy() {
 }
 const about = () => ['Über Motiv', [
   el('div', { className: 'brand' }, el('img', { src: 'icon-192.png', alt: '' }), el('h2', { textContent: 'Motiv' }), el('p', { textContent: 'Die Kamera, die das Motiv findet.' })),
-  group('Mitgeliefert', [['Bilderkennung', 'TinyCLIP von Microsoft (MIT), MediaPipe von Google (Apache 2.0)'], ['Porträt', 'Depth Anything V2 Small (Apache 2.0)'], ['Rechenkern', 'ONNX Runtime von Microsoft (MIT)'], ['Schriften', 'Inter, Instrument Serif, Courier Prime (OFL)'], ['Beispielfoto', 'Rachel Michetti (CC0)']].map(([a, b]) => el('div', { className: 'row text' }, el('b', { textContent: a }), el('small', { textContent: b })))),
+  group('Mitgeliefert', [['Bilderkennung', 'SigLIP 2 und MediaPipe von Google (Apache 2.0)'], ['Porträt', 'Depth Anything V2 Small (Apache 2.0)'], ['Rechenkern', 'ONNX Runtime von Microsoft (MIT)'], ['Schriften', 'Inter, Instrument Serif, Courier Prime (OFL)'], ['Beispielfoto', 'Rachel Michetti (CC0)']].map(([a, b]) => el('div', { className: 'row text' }, el('b', { textContent: a }), el('small', { textContent: b })))),
 ]];
 
 /* ---------- Blättern ---------- */
@@ -57,13 +58,12 @@ function build(page, first) {
   const [title, kids] = page(), s = el('div', { className: 'scroll' }, el('h1', { textContent: title }), ...kids), p = el('div', { className: 'page' }, el('header', {}, ico(first ? 'close' : 'back', first ? 'Schließen' : 'Zurück', first ? close : back), el('h2', { textContent: title }), el('span')), s);
   s.onscroll = () => p.classList.toggle('deep', s.scrollTop > 44); return p;
 }
-const MOVE = { duration: 360, easing: 'cubic-bezier(.3,.9,.3,1)', fill: 'both' };
-function push(page) { const old = stack.at(-1), p = build(page, !old); stack.push(p); $('prefs').append(p); if (old) { p.animate([{ transform: 'translateX(100%)' }, { transform: 'none' }], MOVE); old.animate([{ transform: 'none', filter: 'none' }, { transform: 'translateX(-28%)', filter: 'brightness(.6)' }], MOVE); old.inert = true; } }
-function back() { const p = stack.pop(), old = stack.at(-1); old.inert = false; old.querySelectorAll('.row').forEach(b => b.fresh?.()); old.animate([{ transform: 'translateX(-28%)', filter: 'brightness(.6)' }, { transform: 'none', filter: 'none' }], MOVE); p.animate([{ transform: 'none' }, { transform: 'translateX(100%)' }], MOVE).onfinish = () => p.remove(); }
+function push(page) { const old = stack.at(-1), p = build(page, !old); stack.push(p); $('prefs').append(p); if (old) { move(p, [{ transform: 'translateX(100%)' }, { transform: 'none' }], 520); old.slid = move(old, [{ transform: 'none', opacity: 1 }, { transform: 'translateX(-28%)', opacity: .4 }], 520, leaves); old.inert = true; } }
+function back() { const p = stack.pop(), old = stack.at(-1); old.inert = false; old.querySelectorAll('.row').forEach(b => b.fresh?.()); old.slid?.cancel(); move(old, [{ transform: 'translateX(-28%)', opacity: .4 }, { transform: 'none', opacity: 1 }], 480); p.inert = true; move(p, [{}, { transform: 'translateX(100%)' }], 480, leaves).done.then(() => p.remove()); }
 export function open(what) { const d = $('prefs'); if (d.open) return; stack.length = 0; d.replaceChildren(); push(what === 'privacy' ? privacy : home); d.showModal(); d.querySelector('button')?.blur(); }
-function close() { const d = $('prefs'); d.animate([{ transform: 'none' }, { transform: 'translateY(100%)' }], { ...MOVE, duration: 280, fill: 'none' }).onfinish = () => d.close(); }
+function close() { const d = $('prefs'); if (d.classList.contains('bye')) return; d.classList.add('bye'); const a = move(d, [{}, { transform: 'translateY(100%)' }], 420, leaves); a.done.then(() => { d.close(); d.classList.remove('bye'); a.cancel(); }); }
 export function init(h) {
-  hooks = h; const d = $('prefs'); d.addEventListener('close', () => { d.replaceChildren(); stack.length = 0; cam.resume(); }); d.addEventListener('cancel', e => { if (stack.length > 1) { e.preventDefault(); back(); } });
+  hooks = h; const d = $('prefs'); d.addEventListener('close', () => { d.replaceChildren(); stack.length = 0; cam.resume(); }); d.addEventListener('cancel', e => { e.preventDefault(); stack.length > 1 ? back() : close(); });
   // Vom linken Rand nach rechts wischen geht zurück
   let x0 = null; d.addEventListener('pointerdown', e => { x0 = e.clientX < 34 ? e.clientX : null; }); d.addEventListener('pointerup', e => { if (x0 != null && e.clientX - x0 > 70) stack.length > 1 ? back() : 0; x0 = null; });
 }

@@ -1,4 +1,5 @@
-models/auge.onnx    TinyCLIP (umgewandelt und auf 8 Bit gerundet), Copyright (c) Microsoft Corporation, MIT License
+models/blick.*, models/wissen.json   SigLIP 2 B/32 256 (umgewandelt und auf 8 Bit gerundet), Google, Apache License 2.0, aus github.com/google-research/big_vision
+models/rahmen.onnx  eigener Rahmenfinder, trainiert mit Open Images V5 (Rahmen: Google, CC BY 4.0, Fotos: CC BY 2.0)
 vendor/ort.*        ONNX Runtime Web, Copyright (c) Microsoft Corporation, MIT License
 vendor/vision_*     MediaPipe Tasks Vision, Copyright The MediaPipe Authors, Apache License 2.0 (https://www.apache.org/licenses/LICENSE-2.0)
 models/face.json, models/objects.json   MediaPipe-Modelle, Google, Apache License 2.0

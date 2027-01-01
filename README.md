@@ -27,7 +27,7 @@ Auf dem iPhone in Safari öffnen, dann *Teilen* und *Zum Home-Bildschirm*.
 
 Automatisch suchen, automatisch auslösen, nur gute Motive, Videoqualität und was die App sich merken soll, steht in den Einstellungen.
 
-Die Erkennung läuft auf dem Gerät, Aufnahmen bleiben in der App, bis du sie teilst oder sicherst. Beim ersten Mal lädt sie rund 80 MB, am besten im WLAN. Der Porträtmodus braucht einmalig weitere 27 MB. Danach geht sie auch offline.
+Die App kennt über 800 Motive, von der Libelle bis zum Wasserturm. Ist sie unsicher, nimmt sie lieber den Oberbegriff, also „Der Vogel“ statt eines falschen Vogels. Die Erkennung läuft auf dem Gerät, Aufnahmen bleiben in der App, bis du sie teilst oder sicherst. Beim ersten Mal lädt sie rund 130 MB, am besten im WLAN. Der Porträtmodus braucht einmalig weitere 27 MB. Danach geht sie auch offline.
 
 ## Aufbau
 
@@ -49,14 +49,14 @@ Bei jeder Änderung `VERSION` in `sw.js` hochzählen, bei neuen Modellen auch `L
 | `js/darkroom.js` | Bearbeiten |
 | `js/film.js` | Stile, Effekte, Rahmen (WebGL 2) |
 | `js/ui.js` | Symbole, Skala, Auswahl, Aktionsblatt |
-| `js/suche.js` | Schlägt Ausschnitte vor und nimmt den besten |
+| `js/suche.js` | Umrahmt alles, was ein Motiv sein kann, und nimmt das Beste |
 | `js/auge.js`, `js/auge-worker.js` | Bild-KI: erkennt das Motiv und bewertet es |
 | `js/compose.js` | Bildaufbau: Drittel, Horizont, nichts Angeschnittenes |
 | `js/vision.js` | Gesichter, Dinge, Blickfang, Horizont, Verfolger |
 | `js/main.js` | Start und Ansichten |
 | `js/store.js` | Aufnahmen und Einstellungen speichern |
-| `tools/worte.txt` | Wortschatz der Bild-KI mit Fotowert |
+| `tools/worte.txt`, `tools/oberbegriffe.txt` | Wortschatz der Bild-KI mit Fotowert |
 
-Findet die App etwas zu oft oder zu selten gut, in `tools/worte.txt` den Wert am Zeilenende ändern und `python3 tools/werte.py` starten. Für neue Worte siehe `tools/modell.py`, für das Tiefenmodell `tools/tiefe.py`.
+Findet die App etwas zu oft oder zu selten gut, in `tools/worte.txt` den Wert am Zeilenende ändern und `python3 tools/werte.py` starten. Für neue Worte siehe `tools/modell.py`, für den Rahmenfinder `tools/rahmen.py`, für das Tiefenmodell `tools/tiefe.py`.
 
-Bildmodelle: TinyCLIP (Microsoft, MIT), MediaPipe (Google, Apache 2.0) und Depth Anything V2 Small (Apache 2.0, als ONNX von fabio-sim). Rechenkern: ONNX Runtime (Microsoft, MIT). Beispielfoto: Rachel Michetti, CC0. Schriften: siehe `fonts/LICENSE`.
+Bildmodelle: SigLIP 2 und MediaPipe (Google, Apache 2.0) und Depth Anything V2 Small (Apache 2.0, als ONNX von fabio-sim). Rechenkern: ONNX Runtime (Microsoft, MIT). Beispielfoto: Rachel Michetti, CC0. Schriften: siehe `fonts/LICENSE`.
