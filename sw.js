@@ -1,7 +1,7 @@
 // App offline verfügbar machen. Die großen Modelle werden nach dem ersten Laden behalten.
 // VERSION bei jeder Veröffentlichung hochzählen, LIB nur bei neuen Modellen.
-const VERSION = 'motiv-v4', LIB = 'motiv-lib-2';
-const CORE = ['./', 'index.html', 'css/app.css', 'manifest.webmanifest', 'icon-180.png', 'icon-192.png', 'img/start-vorn.jpg', 'img/start-hinten.jpg',
+const VERSION = 'motiv-v5', LIB = 'motiv-lib-2';
+const CORE = ['./', 'index.html', 'css/app.css', 'manifest.webmanifest', 'models/worte.json', 'icon-180.png', 'icon-192.png', 'img/start-vorn.jpg', 'img/start-hinten.jpg',
   ...['main', 'camera', 'compose', 'vision', 'auge', 'auge-worker', 'suche', 'film', 'darkroom', 'store'].map(f => `js/${f}.js`), ...['instrument-serif', 'inter', 'courier-prime'].map(f => `fonts/${f}.woff2`)];
 self.addEventListener('install', e => { e.waitUntil(caches.open(VERSION).then(c => c.addAll(CORE.map(u => new Request(u, { cache: 'no-cache' }))))); self.skipWaiting(); });
 // Andere Apps unter derselben Adresse haben eigene Speicher, die bleiben unangetastet
@@ -11,6 +11,7 @@ const guard = r => { if (!r || !r.ok || r.type === 'opaque') return r; const h =
 self.addEventListener('fetch', e => {
   const u = new URL(e.request.url); if (e.request.method !== 'GET' || u.origin !== location.origin) return;
   const get = (name, opt) => fetch(e.request, opt).then(r => { if (r.ok && r.status === 200) { const c = r.clone(); caches.open(name).then(x => x.put(e.request, c)); } return r; });
-  const answer = /\/(models|vendor)\//.test(u.pathname) ? caches.match(e.request).then(r => r || get(LIB)) : get(VERSION, { cache: 'no-cache' }).catch(() => caches.match(e.request).then(r => r || (e.request.mode === 'navigate' ? caches.match('index.html') : Response.error())));
+  // Die Motivliste ist klein und ändert sich öfter, sie zählt nicht zu den großen Modellen
+  const answer = /\/(models|vendor)\/(?!worte)/.test(u.pathname) ? caches.match(e.request).then(r => r || get(LIB)) : get(VERSION, { cache: 'no-cache' }).catch(() => caches.open(VERSION).then(c => c.match(e.request)).then(r => r || caches.match(e.request)).then(r => r || (e.request.mode === 'navigate' ? caches.match('index.html') : Response.error())));
   e.respondWith(e.request.mode === 'navigate' || /\.m?js$/.test(u.pathname) ? answer.then(guard) : answer);
 });
