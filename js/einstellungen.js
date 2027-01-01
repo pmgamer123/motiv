@@ -2,6 +2,7 @@
 import * as cam from './camera.js';
 import { FILMS, film } from './film.js';
 import * as store from './store.js';
+import { DIRECT } from './galerie.js';
 import { $, el, icon, ico, ask, toast, komma } from './ui.js';
 import { SIZES, can } from './video.js';
 
@@ -17,8 +18,9 @@ const group = (head, rows, foot) => el('section', {}, ...(head ? [el('h3', { tex
 /* ---------- Seiten ---------- */
 const resName = () => `${SIZES[set.res][2].replace(' HD', '')}, ${set.fps} fps`;
 const home = () => ['Kamera', [
-  group('Motivsuche', [sw('Automatisch suchen', 'find'), sw('Automatisch heranzoomen', 'zoom'), sw('Automatisch auslösen', 'auto'), sw('Nur gute Motive', 'strict')], 'Motiv sucht den besten Ausschnitt und führt dich hin. Mit „Automatisch auslösen“ fotografiert die App selbst, sobald das Motiv ruhig in der Mitte ist. Mit „Nur gute Motive“ bleibt der Auslöser gesperrt, wenn nichts Gutes zu sehen ist.'),
-  group('Fotos', [link('Stil', () => set.style === 'auto' ? 'Automatisch' : film(set.style).name, style), sw('Nach der Aufnahme bearbeiten', 'edit'), sw('Datum einblenden', 'date')]),
+  group('Galerie', [sw('Nach jeder Aufnahme sichern', 'save')], DIRECT ? 'Ist der Schalter an, landet jede Aufnahme sofort in deiner Galerie. Ist er aus, sammelt Motiv sie, und du sicherst alle mit dem Pfeil neben dem Auslöser.' : 'Ist der Schalter an, öffnet sich nach jeder Aufnahme ein Fenster. Dort tippst du auf „Bild sichern“. Ist er aus, sammelt Motiv deine Aufnahmen, und du sicherst alle auf einmal mit dem Pfeil neben dem Auslöser. Ganz ohne Tippen erlaubt das iPhone es einer Web-App nicht.'),
+  group('Modus Motiv', [sw('Automatisch suchen', 'find'), sw('Automatisch heranzoomen', 'zoom'), sw('Automatisch auslösen', 'auto'), sw('Nur gute Motive', 'strict')], 'Diese Schalter gelten nur im Modus Motiv. Foto, Porträt und Video funktionieren wie eine normale Kamera. Mit „Automatisch auslösen“ fotografiert die App selbst, sobald das Motiv ruhig in der Mitte ist. Mit „Nur gute Motive“ bleibt der Auslöser gesperrt, wenn nichts Gutes zu sehen ist.'),
+  group('Fotos', [link('Stil', () => set.style === 'auto' ? 'Automatisch' : film(set.style).name, style), sw('Nachtaufnahme bei wenig Licht', 'night'), sw('Nach der Aufnahme bearbeiten', 'edit'), sw('Datum einblenden', 'date')]),
   ...(can() ? [group('Video', [link('Video aufnehmen', resName, video), sw('Ton aufnehmen', 'mic')])] : []),
   group('Bildaufbau', [sw('Raster', 'grid'), sw('Ausrichtung', 'level'), sw('Frontkamera spiegeln', 'mirror')], 'Die Ausrichtung zeigt eine Linie, wenn du das Handy fast gerade hältst. Sie wird gelb, sobald es genau passt.'),
   group('', [link('Einstellungen beibehalten', null, keep), sw('Auslöseton', 'sound')]),
@@ -31,7 +33,7 @@ const SIZE = { 720: 40, 1080: 90, 2160: 340 };
 const video = () => ['Video aufnehmen', [group('Auflösung', picks([2160, 1080, 720].map(r => [r, SIZES[r][2], `Etwa ${SIZE[r]} MB pro Minute bei 30 fps`]), () => set.res, v => cam.setting('res', v))), group('Bildrate', picks([[24, '24 fps', 'Wirkt wie im Kino'], [30, '30 fps', 'Standard'], [60, '60 fps', 'Flüssig bei schneller Bewegung']], () => set.fps, v => cam.setting('fps', v)), 'Kann dein Gerät eine Einstellung nicht, nimmt die App die nächstbeste. Was wirklich läuft, steht beim Filmen oben rechts.')]];
 const held = (n, k, foot) => group('', [toggle(n, () => set.keep[k], v => cam.setting('keep', { ...set.keep, [k]: v }))], foot);
 const keep = () => ['Einstellungen beibehalten', [
-  held('Kameramodus', 'mode', 'Öffnet die App mit dem letzten Modus, zum Beispiel Video, statt immer mit Foto.'), held('Blitz', 'flash', 'Behält die Blitzeinstellung, statt auf Automatisch zurückzugehen.'), held('Timer', 'timer', 'Behält den Timer, statt ihn auszuschalten.'),
+  held('Kameramodus', 'mode', 'Öffnet die App mit dem letzten Modus, zum Beispiel Motiv oder Video, statt immer mit Foto.'), held('Blitz', 'flash', 'Behält die Blitzeinstellung, statt auf Automatisch zurückzugehen.'), held('Timer', 'timer', 'Behält den Timer, statt ihn auszuschalten.'),
   held('Belichtung', 'ev', 'Behält die Belichtung, statt sie auf null zu stellen.'), held('Stil', 'style', 'Behält den gewählten Stil, statt auf Standard zurückzugehen.'), held('Format', 'ratio', 'Behält das Seitenverhältnis, statt auf 4:3 zurückzugehen.'),
 ]];
 const mb = b => b > 1e9 ? komma(b / 1e9) + ' GB' : (b < 1e7 ? komma(b / 1e6) : Math.round(b / 1e6)) + ' MB', amount = (n, b) => n ? `${n}, ${mb(b)}` : 'Keine';
@@ -41,13 +43,13 @@ function privacy() {
   (async () => { let s = 0; for (const k of await caches?.keys?.() || []) if (k.startsWith('motiv-')) for (const r of await (await caches.open(k)).matchAll()) s += +r.headers.get('content-length') || 0; m.textContent = s ? mb(s) : 'rund 80 MB'; })().catch(() => { m.textContent = 'rund 80 MB'; });
   return ['Datenschutz und Speicher', [
     group('Deine Bilder', [el('div', { className: 'row text', textContent: 'Die ganze Bilderkennung läuft auf deinem Gerät. Kein Foto, kein Video und kein Kamerabild wird irgendwohin geschickt.' })]),
-    group('Speicher', [line('Fotos', n), line('Videos', v), line('App und Bilderkennung', m)], 'Aufnahmen liegen nur in dieser App. Löschst du die App oder ihre Daten, sind sie weg. Sichere in „Fotos“, was du behalten willst.'),
-    group('', [act('Alle Aufnahmen löschen', async () => { const L = await store.all(); if (!L.length) return toast('Hier ist nichts zu löschen'); if (await ask(`${L.length === 1 ? 'Die Aufnahme wird' : `Alle ${L.length} Aufnahmen werden`} endgültig aus dieser App gelöscht.`, ['Alle löschen', 'red']) === 0) { for (const s of L) await store.del(s.id); count(); hooks.badge(); toast('Gelöscht'); } }, 'red')]),
+    group('Speicher', [line('Fotos', n), line('Videos', v), line('App und Bilderkennung', m)], 'Löschst du die App oder ihre Daten, sind die Aufnahmen hier weg. Was du mit dem Pfeil neben dem Auslöser gesichert hast, bleibt in deiner Fotos-App.'),
+    group('', [act('Alle Aufnahmen löschen', async () => { const L = await store.all(); if (!L.length) return toast('Hier ist nichts zu löschen'); if (await ask(`${L.length === 1 ? 'Die Aufnahme wird' : `Alle ${L.length} Aufnahmen werden`} endgültig aus dieser App gelöscht.${(n => n ? ` ${n === 1 ? 'Eine ist' : `${n} sind`} noch nicht in deiner Fotos-App gesichert.` : '')(L.filter(s => !s.saved).length)}`, ['Alle löschen', 'red']) === 0) { for (const s of L) await store.del(s.id); count(); hooks.badge(); toast('Gelöscht'); } }, 'red')]),
   ]];
 }
 const about = () => ['Über Motiv', [
   el('div', { className: 'brand' }, el('img', { src: 'icon-192.png', alt: '' }), el('h2', { textContent: 'Motiv' }), el('p', { textContent: 'Die Kamera, die das Motiv findet.' })),
-  group('Mitgeliefert', [['Bilderkennung', 'TinyCLIP von Microsoft (MIT), MediaPipe von Google (Apache 2.0)'], ['Rechenkern', 'ONNX Runtime von Microsoft (MIT)'], ['Schriften', 'Inter, Instrument Serif, Courier Prime (OFL)'], ['Beispielfoto', 'Rachel Michetti (CC0)']].map(([a, b]) => el('div', { className: 'row text' }, el('b', { textContent: a }), el('small', { textContent: b })))),
+  group('Mitgeliefert', [['Bilderkennung', 'TinyCLIP von Microsoft (MIT), MediaPipe von Google (Apache 2.0)'], ['Porträt', 'Depth Anything V2 Small (Apache 2.0)'], ['Rechenkern', 'ONNX Runtime von Microsoft (MIT)'], ['Schriften', 'Inter, Instrument Serif, Courier Prime (OFL)'], ['Beispielfoto', 'Rachel Michetti (CC0)']].map(([a, b]) => el('div', { className: 'row text' }, el('b', { textContent: a }), el('small', { textContent: b })))),
 ]];
 
 /* ---------- Blättern ---------- */

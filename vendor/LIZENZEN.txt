@@ -2,6 +2,7 @@ models/auge.onnx    TinyCLIP (umgewandelt und auf 8 Bit gerundet), Copyright (c)
 vendor/ort.*        ONNX Runtime Web, Copyright (c) Microsoft Corporation, MIT License
 vendor/vision_*     MediaPipe Tasks Vision, Copyright The MediaPipe Authors, Apache License 2.0 (https://www.apache.org/licenses/LICENSE-2.0)
 models/face.json, models/objects.json   MediaPipe-Modelle, Google, Apache License 2.0
+models/tiefe.onnx   Depth Anything V2 Small (auf 8 Bit gerundet), The Depth Anything V2 Authors, Apache License 2.0, ONNX-Fassung aus github.com/fabio-sim/Depth-Anything-ONNX
 
 MIT License
 

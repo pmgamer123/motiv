@@ -1,4 +1,5 @@
 // Stile, Regler, Effekte und Rahmen. Entwickelt wird auf der Grafikkarte (WebGL 2).
+import { Schaerfe } from './schaerfe.js';
 const F = (id, name, iso, note, o) => ({ id, name, iso, note, con: 0, fade: 0, sat: 1, warm: 0, tint: 0, sh: [0, 0, 0], hi: [0, 0, 0], bw: 0, grain: 0, hal: 0, vig: 0, dust: 0, ...o });
 export const FILMS = [
   F('natur', 'Standard', '', 'Wie gesehen', {}),
@@ -15,7 +16,7 @@ export const FILMS = [
   F('kohle', 'Kohle', 3200, 'Schwarzweiß, hart', { bw: 1, con: .46, grain: .72, vig: .3 }),
 ];
 export const film = id => FILMS.find(f => f.id === id) || FILMS[0];
-export const LOOK0 = { film: 'natur', str: 1, exp: 0, con: 0, hi: 0, lo: 0, warm: 0, tint: 0, sat: 0, grain: 0, leak: 0, dust: 0, hal: 0, vig: 0, fade: 0, frame: 'keiner', text: '', date: false, seed: 1 };
+export const LOOK0 = { film: 'natur', str: 1, exp: 0, con: 0, hi: 0, lo: 0, warm: 0, tint: 0, sat: 0, grain: 0, leak: 0, dust: 0, hal: 0, vig: 0, fade: 0, frame: 'keiner', text: '', date: false, seed: 1, f: 0, fd: .8 };
 export const SLIDERS = {
   anpassen: [['exp', 'Belichtung', -1, 1], ['con', 'Kontrast', -1, 1], ['hi', 'Lichter', -1, 1], ['lo', 'Schatten', -1, 1], ['warm', 'Wärme', -1, 1], ['tint', 'Tönung', -1, 1], ['sat', 'Sättigung', -1, 1], ['fade', 'Verblassen', 0, 1]],
   effekte: [['grain', 'Korn', 0, 1], ['leak', 'Lichtleck', 0, 1], ['hal', 'Glühen', 0, 1], ['dust', 'Staub', 0, 1], ['vig', 'Vignette', 0, 1]],
@@ -75,9 +76,9 @@ export class Lab {
     const gl = this.gl = this.cv.getContext('webgl2', { preserveDrawingBuffer: true, antialias: false, alpha: false });
     if (!gl) throw new Error('webgl');
     const sh = (t, s) => { const x = gl.createShader(t); gl.shaderSource(x, s); gl.compileShader(x); if (!gl.getShaderParameter(x, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(x)); return x; };
-    const P = this.P = gl.createProgram(); gl.attachShader(P, sh(gl.VERTEX_SHADER, VS)); gl.attachShader(P, sh(gl.FRAGMENT_SHADER, FS)); gl.linkProgram(P); gl.useProgram(P);
+    const P = this.P = gl.createProgram(); gl.attachShader(P, sh(gl.VERTEX_SHADER, VS)); gl.attachShader(P, sh(gl.FRAGMENT_SHADER, FS)); gl.bindAttribLocation(P, 0, 'p'); gl.linkProgram(P); gl.useProgram(P);
     gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer()); gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), gl.STATIC_DRAW);
-    const a = gl.getAttribLocation(P, 'p'); gl.enableVertexAttribArray(a); gl.vertexAttribPointer(a, 2, gl.FLOAT, false, 0, 0);
+    gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
     this.u = {}; for (let i = 0, n = gl.getProgramParameter(P, gl.ACTIVE_UNIFORMS); i < n; i++) { const q = gl.getActiveUniform(P, i).name; this.u[q] = gl.getUniformLocation(P, q); }
     this.max = Math.min(4096, gl.getParameter(gl.MAX_TEXTURE_SIZE)); this.tex = gl.createTexture();
   }
@@ -87,15 +88,19 @@ export class Lab {
     if (s < 1) { const c = document.createElement('canvas'); c.width = w = Math.round(w * s); c.height = h = Math.round(h * s); c.getContext('2d').drawImage(img, 0, 0, w, h); img = c; }
     gl.bindTexture(gl.TEXTURE_2D, this.tex); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, img); gl.generateMipmap(gl.TEXTURE_2D);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
-    this.w = w; this.h = h;
+    this.w = w; this.h = h; this.key = '';
   }
+  free() { this.sf?.free(); this.key = ''; } // Zwischenbilder der Unschärfe sind in voller Größe schwer
   // shot: {crop, rot, flip, look}; long: lange Kante in Pixeln
   render(shot, long) {
     const { gl, u } = this, c = shot.crop, k = shot.look, f = film(k.film), s = k.str;
     const pw = c.w * this.w, ph = c.h * this.h, q = Math.min(1, long / Math.max(pw, ph));
     const W = Math.max(2, Math.round(pw * q)), H = Math.max(2, Math.round(ph * q));
     if (this.cv.width !== W || this.cv.height !== H) { this.cv.width = W; this.cv.height = H; }
-    gl.viewport(0, 0, W, H); gl.useProgram(this.P); gl.bindTexture(gl.TEXTURE_2D, this.tex);
+    let tex = this.tex; if (k.f && shot.tiefe && k.soft !== 0) { // Porträt: erst die Unschärfe, dann der Film. Gleiche Werte werden nicht neu gerechnet.
+      const key = [k.f, k.fd, k.soft].join(); if (this.key !== key || this.deep !== shot.tiefe) { this.sf ??= new Schaerfe(gl); this.soft = this.sf.run(this.tex, this.w, this.h, shot.tiefe, k.f, k.fd, !!k.live, k.soft ?? 1); this.key = key; this.deep = shot.tiefe; } tex = this.soft;
+    }
+    gl.viewport(0, 0, W, H); gl.useProgram(this.P); gl.bindTexture(gl.TEXTURE_2D, tex);
     gl.uniform4f(u.crop, c.x, c.y, c.w, c.h); gl.uniform2f(u.src, this.w, this.h); gl.uniform2f(u.res, W, H);
     const n = (a, v) => gl.uniform1f(u[a], v);
     n('rot', (shot.rot || 0) * Math.PI / 180); n('flip', shot.flip ? 1 : 0);

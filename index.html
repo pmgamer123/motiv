@@ -5,7 +5,7 @@
 <title>Motiv Kamera</title>
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#000000">
-<meta name="description" content="Kamera-App, die gute Motive findet, dir zeigt, wohin du schwenken musst, und selbst heranzoomt. Fotos, Videos, Stile und Bearbeitung. Kostenlos und ohne Anmeldung.">
+<meta name="description" content="Kamera-App, die gute Motive findet, dir zeigt, wohin du schwenken musst, und selbst heranzoomt. Dazu Fotos, Videos, Porträts, Stile und Bearbeitung. Kostenlos und ohne Anmeldung.">
 <meta property="og:type" content="website">
 <meta property="og:locale" content="de_DE">
 <meta property="og:title" content="Motiv Kamera">
@@ -27,8 +27,9 @@
     <img src="icon-192.png" alt="">
     <h1>Willkommen bei Motiv</h1>
     <ul>
-      <li><i data-i="spark"></i><div><b>Findet das beste Motiv</b><p>Tippe auf das Symbol neben dem Auslöser. Motiv sucht im Kamerabild den schönsten Ausschnitt.</p></div></li>
-      <li><i data-i="target"></i><div><b>Führt dich hin</b><p>Folge dem Pfeil zum gelben Rahmen. In der Mitte zoomt die Kamera selbst heran.</p></div></li>
+      <li><i data-i="spark"></i><div><b>Findet das beste Motiv</b><p>Tippe im Modus Motiv auf das Symbol neben dem Auslöser. Folge dann dem Pfeil, die Kamera zoomt selbst heran.</p></div></li>
+      <li><i data-i="target"></i><div><b>Auch eine ganz normale Kamera</b><p>Foto, Video und Porträt mit unscharfem Hintergrund. Den Modus wählst du unten.</p></div></li>
+      <li><i data-i="save"></i><div><b>Ab in deine Fotos</b><p>Der Pfeil neben dem Auslöser sichert alle neuen Aufnahmen auf einmal in deiner Fotos-App.</p></div></li>
       <li><i data-i="lock"></i><div><b>Bleibt auf deinem Gerät</b><p>Die Erkennung läuft hier auf dem Handy. Kein Bild wird verschickt.</p></div></li>
     </ul>
   </div>
@@ -73,7 +74,7 @@
 
   <div id="deck">
     <div class="shoot">
-      <div class="cell"><button id="pause" class="round glass spin" data-i="pause" aria-label="Aufnahme anhalten"></button></div>
+      <div class="cell"><span class="bubble left" id="bubKeep" hidden>In Fotos sichern</span><button id="keep" class="round glass spin" data-i="save" aria-label="In Fotos sichern" hidden><b></b></button><button id="pause" class="round glass spin" data-i="pause" aria-label="Aufnahme anhalten"></button></div>
       <button id="shutter" aria-label="Auslösen"><i></i></button>
       <div class="cell"><span class="bubble" id="bubScan" hidden>Motiv suchen</span><button id="scan" class="glass spin" aria-label="Motiv suchen"></button><button id="snap" aria-label="Foto während der Aufnahme"><i></i></button></div>
     </div>
@@ -90,6 +91,7 @@
   <header class="top"><button class="round glass" id="rollBack" data-i="back" aria-label="Zur Kamera"></button><div class="ttl"><h1>Mediathek</h1><small id="rollNote"></small></div>
     <label class="round glass" id="add" data-i="plus"><input id="import" type="file" accept="image/*" aria-label="Foto importieren"></label><button class="txt glass" id="pick">Auswählen</button></header>
   <div id="grid"></div>
+  <button id="news" class="glass" data-i="save" hidden><span></span></button>
   <footer class="tools" id="many" hidden><button class="round glass" data-i="share" id="manyShare" aria-label="Teilen"></button><span id="manyN"></span><button class="round glass" data-i="trash" id="manyDel" aria-label="Löschen"></button></footer>
 </section>
 

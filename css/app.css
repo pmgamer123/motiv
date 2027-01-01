@@ -132,14 +132,21 @@ svg .f{fill:currentColor;stroke:none}
 #scan svg{width:28px;height:28px;stroke-width:2}
 #cam:is([data-phase=suche],[data-phase=ziel],[data-phase=zoom]) #scan{color:#fff}
 #snap{width:54px;height:54px;border-radius:50%;border:3px solid #fff;padding:3px}#snap i{display:block;width:100%;height:100%;border-radius:50%;background:#fff}#snap:active i{transform:scale(.88)}
-#pause,#snap,[data-mode=video] #scan{display:none}#pause{width:54px;height:54px}
+#pause,#snap,#cam:not([data-mode=motiv]) #scan{display:none}#pause{width:54px;height:54px}
 [data-rec] #pause,[data-rec] #snap{display:grid}#snap i{justify-self:stretch}
 #cam[data-rec] .foot,#cam[data-rec] #fmt,#cam[data-rec] #more{visibility:hidden}
 #roll{width:50px;height:50px;border-radius:50%;overflow:hidden;box-shadow:0 0 0 1.5px #ffffff5c;background:#1c1c1e;transition:transform .3s var(--spring)}
 #roll canvas{width:100%;height:100%;display:block;transform:rotate(var(--turn));transition:transform .35s var(--ease)}
 #roll:active{transform:scale(1.08)}#roll.bump{animation:bump .5s var(--spring)}
 @keyframes bump{0%{transform:scale(.6);opacity:.4}60%{transform:scale(1.14)}}
-#modes{padding:3px}#modes button{height:40px;min-width:78px}
+#modes{padding:3px}#modes button{height:40px;min-width:0;padding:0 11px;font-size:14px}
+#keep{width:54px;height:54px;position:relative}#keep[hidden]{display:none}#keep b{position:absolute;right:-3px;top:-3px;min-width:21px;height:21px;padding:0 5px;border-radius:99px;background:var(--yellow);color:#000;font-size:12.5px;line-height:21px;font-weight:700;text-align:center}
+#cam[data-rec] :is(#keep,#bubKeep),#cam.pic :is(#keep,#bubKeep),.counting :is(#keep,#bubKeep){display:none}
+#cam:has(#bubKeep:not([hidden])) #bubScan{display:none}
+.bubble.left{right:auto;left:0}.bubble.left::after{right:auto;left:20px}
+.long #shutter i{animation:long 1s infinite alternate}@keyframes long{to{transform:scale(.72);opacity:.6}}
+#news{position:absolute;z-index:3;left:50%;bottom:calc(max(var(--b),8px) + 10px);transform:translateX(-50%);display:flex;align-items:center;gap:9px;height:50px;padding:0 20px 0 15px;border-radius:99px;font-size:15px;font-weight:600;white-space:nowrap;--g:#1c1c1ecc;color:var(--yellow)}#news[hidden]{display:none}#news svg{width:22px;height:22px}
+#grid .new::before{content:"";position:absolute;left:7px;top:7px;width:9px;height:9px;border-radius:50%;background:var(--yellow);box-shadow:0 0 3px #0009;z-index:1}
 .bubble{position:absolute;bottom:calc(100% + 11px);right:0;height:36px;line-height:36px;padding:0 15px;border-radius:99px;background:var(--yellow);color:#000;font-size:14px;font-weight:600;white-space:nowrap;pointer-events:none;animation:rise .4s .3s backwards var(--spring)}
 .bubble::after{content:"";position:absolute;right:20px;top:calc(100% - 1px);border:7px solid #0000;border-top-color:var(--yellow);border-bottom:0}
 @keyframes rise{from{opacity:0;translate:0 8px}}
@@ -230,6 +237,7 @@ input[type=range]::-moz-range-thumb{width:28px;height:18px;border:0;border-radiu
 #easel{flex:1;min-height:0;position:relative;display:grid;place-items:center;touch-action:none;margin:0 12px 8px}
 #photo{display:block}#grid3{inset:auto;box-shadow:0 0 0 1px #fff}
 #orig{position:absolute;top:10px;left:50%;transform:translateX(-50%);padding:6px 13px;border-radius:99px;font-size:13px;font-weight:600;--g:#1c1c1e8c}
+#easel .aim{position:absolute;width:76px;height:76px;margin:-38px;border:1.5px solid var(--yellow);border-radius:4px;pointer-events:none;animation:aim .9s both}@keyframes aim{0%{transform:scale(1.5);opacity:0}25%,70%{transform:none;opacity:1}to{opacity:0}}
 #tool{flex:none;height:168px;display:flex;flex-direction:column;justify-content:center;gap:10px;padding:0 16px}
 #tool .films{margin-inline:-16px;padding-inline:16px;flex:none}
 #tool .ruler{flex:none}
@@ -291,7 +299,7 @@ button.wide:active{background:#ffffff33}
 #toast.on{opacity:1;transform:translate(-50%,0)}
 
 @media(max-height:700px){#deck{gap:10px;padding-top:10px}#shutter{width:70px;height:70px}#tool{height:152px;gap:6px}.hello h1{font-size:28px;margin-bottom:24px}.hello ul{gap:18px}.hello img{width:64px;height:64px;border-radius:15px;margin-bottom:14px}}
-@media(max-width:350px){#modes button{min-width:62px}}
+@media(max-width:380px){#modes button{padding:0 8px;font-size:13px}}@media(max-width:350px){#modes button{padding:0 5px;font-size:12px}}
 @media(prefers-reduced-transparency:reduce){.glass,.ask,#tray{--g:#2c2c2e;-webkit-backdrop-filter:none;backdrop-filter:none}}
 @media(prefers-reduced-motion:reduce){*{animation-duration:.01s!important;transition-duration:.01s!important}}
 button:disabled{opacity:.45}

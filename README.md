@@ -1,30 +1,33 @@
 # Motiv
 
-Kamera-App für das Handy. Sie findet in jedem Bild das beste Motiv, zeigt dir mit einem gelben Rahmen, wohin du schwenken musst, und zoomt selbst heran.
+Kamera-App für das Handy. Sie findet in jedem Bild das beste Motiv, zeigt dir mit einem gelben Rahmen, wohin du schwenken musst, und zoomt selbst heran. Dazu eine ganz normale Kamera für Fotos, Videos und Porträts mit unscharfem Hintergrund.
 
 **App öffnen: https://pmgamer123.github.io/motiv/**
 
-![Vorschau](vorschau.png)
+![Vorschau](vorschau.jpg)
 
 Auf dem iPhone in Safari öffnen, dann *Teilen* und *Zum Home-Bildschirm*.
 
 ## So geht’s
 
-1. Auf ✦ neben dem Auslöser tippen. Die App nimmt das Beste, was im Kamerabild zu sehen ist. Hältst du die Kamera ruhig, sucht sie schon vorher, dann geht es sofort.
+1. Unten den Modus **Motiv** wählen und auf ✦ neben dem Auslöser tippen. Die App nimmt das Beste, was im Kamerabild zu sehen ist. Hältst du die Kamera ruhig, sucht sie schon vorher, dann geht es sofort.
 2. Dem Pfeil folgen, bis der gelbe Rahmen in der Mitte ist. Dann zoomt sie heran.
 3. Bei „Bereit“ auslösen. Mit ↻ gibt es einen anderen Vorschlag.
 
-Sonst bedient sie sich wie die Kamera auf dem iPhone:
+**Foto**, **Video** und **Porträt** sind eine normale Kamera ohne Motivsuche. Bedient wird alles wie auf dem iPhone:
 
-- **Sechs Punkte** oben rechts oder nach oben wischen: Blitz, Motivsuche, Timer, Belichtung, Stile, Format, Raster, Einstellungen
+- **Sechs Punkte** oben rechts oder nach oben wischen: Blitz, Nacht, Blende, Timer, Belichtung, Stile, Format, Raster, Einstellungen
 - **Ins Bild tippen** misst die Helligkeit dort, hoch und runter ziehen macht heller oder dunkler
 - **Zoomknöpfe** antippen oder zur Seite ziehen, dann kommt das Zoomrad
-- **Foto und Video** unter dem Auslöser antippen oder im Bild zur Seite wischen. Beim Filmen gehen Pause und Fotos nebenbei.
+- **Modus** unter dem Auslöser antippen oder im Bild zur Seite wischen. Beim Filmen gehen Pause und Fotos nebenbei.
+- **Porträt:** ins Bild tippen stellt scharf. Blende und Schärfe lassen sich auch später noch ändern.
+- **Wenig Licht:** Erscheint oben ein Mond, entsteht das Foto aus mehreren Bildern und rauscht weniger.
+- **Pfeil** neben dem Auslöser: sichert alle neuen Aufnahmen auf einmal in der Fotos-App. Auf dem iPhone im Teilen-Fenster auf „Bild sichern“ tippen.
 - **Rundes Bild** unten links: ansehen, teilen und sichern, bearbeiten, löschen
 
 Automatisch suchen, automatisch auslösen, nur gute Motive, Videoqualität und was die App sich merken soll, steht in den Einstellungen.
 
-Die Erkennung läuft auf dem Gerät, Aufnahmen bleiben in der App, bis du sie teilst oder sicherst. Beim ersten Mal lädt sie rund 80 MB, am besten im WLAN. Danach geht sie auch offline.
+Die Erkennung läuft auf dem Gerät, Aufnahmen bleiben in der App, bis du sie teilst oder sicherst. Beim ersten Mal lädt sie rund 80 MB, am besten im WLAN. Der Porträtmodus braucht einmalig weitere 27 MB. Danach geht sie auch offline.
 
 ## Aufbau
 
@@ -36,6 +39,10 @@ Bei jeder Änderung `VERSION` in `sw.js` hochzählen, bei neuen Modellen auch `L
 | --- | --- |
 | `js/camera.js` | Sucher, Zoom, Belichtung, Foto, Motivsuche und Hinführen |
 | `js/video.js` | Video aufnehmen |
+| `js/galerie.js` | Aufnahmen in die Fotos-App bringen |
+| `js/nacht.js` | Mehrere Bilder bei wenig Licht zusammenrechnen |
+| `js/tiefe.js`, `js/tiefe-worker.js` | Porträt: schätzt, wie weit alles weg ist |
+| `js/schaerfe.js` | Porträt: Unschärfe wie bei einem Objektiv (WebGL 2) |
 | `js/regler.js` | Menü über dem Auslöser und Kopfleiste |
 | `js/einstellungen.js` | Einstellungen mit Unterseiten |
 | `js/viewer.js` | Mediathek, einzelne Aufnahme, Teilen |
@@ -50,6 +57,6 @@ Bei jeder Änderung `VERSION` in `sw.js` hochzählen, bei neuen Modellen auch `L
 | `js/store.js` | Aufnahmen und Einstellungen speichern |
 | `tools/worte.txt` | Wortschatz der Bild-KI mit Fotowert |
 
-Findet die App etwas zu oft oder zu selten gut, in `tools/worte.txt` den Wert am Zeilenende ändern und `python3 tools/werte.py` starten. Für neue Worte siehe `tools/modell.py`.
+Findet die App etwas zu oft oder zu selten gut, in `tools/worte.txt` den Wert am Zeilenende ändern und `python3 tools/werte.py` starten. Für neue Worte siehe `tools/modell.py`, für das Tiefenmodell `tools/tiefe.py`.
 
-Bildmodelle: TinyCLIP (Microsoft, MIT) und MediaPipe (Google, Apache 2.0). Rechenkern: ONNX Runtime (Microsoft, MIT). Beispielfoto: Rachel Michetti, CC0. Schriften: siehe `fonts/LICENSE`.
+Bildmodelle: TinyCLIP (Microsoft, MIT), MediaPipe (Google, Apache 2.0) und Depth Anything V2 Small (Apache 2.0, als ONNX von fabio-sim). Rechenkern: ONNX Runtime (Microsoft, MIT). Beispielfoto: Rachel Michetti, CC0. Schriften: siehe `fonts/LICENSE`.

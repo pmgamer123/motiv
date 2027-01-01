@@ -1,4 +1,4 @@
-// Bearbeiten: Anpassen, Stile, Effekte, Rahmen und Zuschnitt. Gesichert wird erst mit dem Haken.
+// Bearbeiten: Anpassen, Porträt, Stile, Effekte, Rahmen und Zuschnitt. Gesichert wird erst mit dem Haken.
 import { FILMS, SLIDERS, FRAMES, LOOK0, film, read, write, mount, load, shrink, shared, thumbOf } from './film.js';
 import { RATIOS, eyes } from './camera.js';
 import { saliency, horizon } from './vision.js';
@@ -7,8 +7,10 @@ import { auge, load as loadAuge } from './auge.js';
 import { search } from './suche.js';
 import { $, el, icon, ico, lens, ruler, ask, toast } from './ui.js';
 import * as store from './store.js';
+import { load as loadTiefe, rest, depth, at, guess, tiefe as net } from './tiefe.js';
+import { BLENDEN } from './schaerfe.js';
 
-const TABS = [['anpassen', 'Anpassen', 'exp'], ['looks', 'Stile', 'style'], ['effekte', 'Effekte', 'spark'], ['rahmen', 'Rahmen', 'frame'], ['schnitt', 'Zuschneiden', 'crop']];
+const TABS = [['anpassen', 'Anpassen', 'exp'], ['portrait', 'Porträt', 'person'], ['looks', 'Stile', 'style'], ['effekte', 'Effekte', 'spark'], ['rahmen', 'Rahmen', 'frame'], ['schnitt', 'Zuschnitt', 'crop']];
 let lab = null, shot = null, small = null, tab = 'anpassen', param = { anpassen: 'exp', effekte: 'grain' }, before = false, raf = 0, hooks = {}, token = 0, was = '', from = 'cam';
 
 const copy = s => JSON.stringify({ crop: s.crop, rot: s.rot || 0, flip: !!s.flip, look: s.look }), dirty = () => shot && copy(shot) !== was;
@@ -41,7 +43,7 @@ export async function open(s, back = 'cam') {
 function end() { token++; const s = shot; shot = small = null; hooks.view(s, from); }
 async function save() {
   if (!shot || !small) return; const s = shot, b = $('dkSave'); if (!dirty()) return end(); b.disabled = true;
-  try { const w = JSON.parse(was); s.orig ??= { crop: w.crop, flip: w.flip }; s.thumb = (await thumbOf(s, small)).blob; if (!await store.put(s)) toast('Speicher voll. Die Änderung gilt nur, bis du die App schließt.'); hooks.saved(s); end(); } catch (e) { console.warn(e); toast('Das hat nicht geklappt. Versuch es noch mal.'); } b.disabled = false;
+  try { const w = JSON.parse(was); s.orig ??= { crop: w.crop, flip: w.flip }; s.saved = false; s.thumb = (await thumbOf(s, small)).blob; if (!await store.put(s)) toast('Speicher voll. Die Änderung gilt nur, bis du die App schließt.'); hooks.saved(s); end(); } catch (e) { console.warn(e); toast('Das hat nicht geklappt. Versuch es noch mal.'); } b.disabled = false;
 }
 async function cancel() { if (dirty() && await ask('Die Änderungen an diesem Foto gehen verloren.', ['Änderungen verwerfen', 'red']) !== 0) return; if (shot) Object.assign(shot, JSON.parse(was)); end(); }
 
@@ -49,15 +51,34 @@ async function cancel() { if (dirty() && await ask('Die Änderungen an diesem Fo
 function go(id) { tab = id; const T = $('tabs'); if (!T.children.length) for (const [i, n, p] of TABS) { const b = el('button', { onclick: () => go(i) }); b.innerHTML = icon(p); b.append(el('span', { textContent: n })); b.setAttribute('role', 'tab'); b.dataset.t = i; T.append(b); } T.querySelectorAll('button').forEach(b => { const on = b.dataset.t === tab; b.setAttribute('aria-selected', on); if (on) requestAnimationFrame(() => lens(T, b)); }); tool(); draw(); }
 const num = v => String(Math.round(v * 100)).replace('-', '−');
 const chip = (t, on, f, i) => { const b = el('button', { className: 'chip', onclick: f }); if (i) b.innerHTML = icon(i); b.append(el('span', { textContent: t })); if (on !== null) b.setAttribute('aria-pressed', !!on); return b; };
-function tool() { const T = $('tool'), k = shot.look; T.replaceChildren(); ({ anpassen: knobs, effekte: knobs, looks, rahmen, schnitt })[tab](T, k); }
+function tool() { const T = $('tool'), k = shot.look; T.replaceChildren(); ({ anpassen: knobs, effekte: knobs, portrait, looks, rahmen, schnitt })[tab](T, k); }
 // Runde Knöpfe wie in der Fotos-App: Der Ring zeigt den Wert, die Skala darunter stellt ihn ein
 function knobs(T, k) {
   const L = SLIDERS[tab].filter(([i]) => !(i === 'sat' && film(k.film).bw)), row = el('div', { className: 'knobs' }), cap = el('p', { className: 'cap2' }), slot = el('div'), mine = x => Math.abs(k[x[0]]) > .004;
   const B = L.map(x => { const b = ico(x[0], x[1], () => { pick(x); to(b, 'smooth'); }, 'knob'); return b; }), ring = (b, x) => { b.style.setProperty('--v', read(k, x) / Math.max(Math.abs(x[2]), x[3])); b.classList.toggle('set', mine(x)); }, to = (b, behavior) => row.scrollTo({ left: b.offsetLeft + b.offsetWidth / 2 - row.clientWidth / 2, behavior });
   const pick = x => { param[tab] = x[0]; cap.textContent = x[1]; B.forEach((b, i) => b.setAttribute('aria-pressed', L[i] === x)); slot.replaceChildren(ruler({ name: x[1], min: x[2], max: x[3], value: read(k, x), tick: .02, step: .01, px: 6, text: num, on: v => { write(k, x, v); ring(B[L.indexOf(x)], x); changed(); } })); };
   B.forEach((b, i) => ring(b, L[i])); row.append(...B); if (tab === 'effekte') row.append(ico('dice', 'Muster neu würfeln', () => { k.seed = 1 + Math.floor(Math.random() * 90); changed(); toast('Neues Muster'); }, 'knob'));
+  if (tab === 'anpassen') { const a = ico('wand', 'Automatisch verbessern', () => { const o = auto(), on = Object.entries(o).every(([n, v]) => Math.abs(k[n] - v) < .005); for (const n in o) k[n] = on ? 0 : o[n]; B.forEach((b, i) => ring(b, L[i])); a.classList.toggle('set', !on); pick(L.find(x => x[0] === param[tab]) || L[0]); changed(); toast(on ? 'Automatik aus' : 'Automatisch verbessert'); }, 'knob'); a.style.setProperty('--v', 0); row.prepend(a); }
   T.append(cap, row, slot); const cur = L.find(x => x[0] === param[tab]) || L[0]; pick(cur); to(B[L.indexOf(cur)], 'instant');
 }
+// Zauberstab: Helligkeit, Kontrast und Farbe aus der Verteilung im Bild ableiten
+function auto() {
+  const c = document.createElement('canvas'), q = shot.crop; c.width = c.height = 96; const x = c.getContext('2d', { willReadFrequently: true }); x.drawImage(small, q.x * small.width, q.y * small.height, q.w * small.width, q.h * small.height, 0, 0, 96, 96); const d = x.getImageData(0, 0, 96, 96).data, Y = []; let r = 0, b = 0, sat = 0;
+  for (let i = 0; i < d.length; i += 4) { const a = d[i] / 255, g = d[i + 1] / 255, e = d[i + 2] / 255; Y.push(a * .3 + g * .59 + e * .11); r += a; b += e; sat += Math.max(a, g, e) - Math.min(a, g, e); } Y.sort((a, e) => a - e); const n = Y.length, p = v => Y[Math.floor(v * (n - 1))], lim = (v, a, e) => Math.round(Math.min(e, Math.max(a, v)) * 100) / 100, mid = p(.5), night = p(.9) < .3;
+  return { exp: night ? .12 : lim(Math.log2(.47 / Math.max(.08, mid)) * .3, -.3, .45), con: lim((.86 - (p(.98) - p(.02))) * .6, 0, .35), hi: p(.97) > .95 ? -.3 : 0, lo: p(.15) < .1 && !night ? .25 : p(.1) > .2 ? -.12 : .06, warm: lim((b - r) / n * .45, -.12, .12), sat: lim(.2 - sat / n * .35, .03, .16) };
+}
+// Porträt: Hintergrund unscharf, auch bei Fotos, die ohne Porträtmodus entstanden sind
+let working = false;
+function portrait(T, k) {
+  const on = !!(k.f && shot.tiefe), cap = el('p', { className: 'cap2', textContent: on ? 'Tippe ins Bild, um neu scharfzustellen' : 'Macht den Hintergrund unscharf' }), sw = chip(working ? 'Moment …' : on ? 'Porträt ein' : 'Porträt', on, () => on ? (k.f = 0, tool(), changed()) : blur(), 'person'); T.append(cap, el('div', { className: 'chips' }, sw)); if (!on) return;
+  const i = BLENDEN.indexOf(k.f); T.append(ruler({ name: 'Blende', min: 0, max: BLENDEN.length - 1, zero: BLENDEN.indexOf(2.8), value: i < 0 ? 6 : i, tick: 1, px: 22, text: v => 'ƒ' + String(BLENDEN[Math.round(v)]).replace('.', ','), on: v => { k.f = BLENDEN[Math.round(v)]; changed(); } }));
+}
+async function blur(spot) {
+  if (working) return; const s = shot, my = token, k = s.look; working = true; tool(); const T = setInterval(() => { const c = $('tool').querySelector('.cap2'); if (c && tab === 'portrait' && !net.ready) c.textContent = `Die Porträt-KI lädt, ${Math.round(net.part * 100)} %`; }, 200);
+  try { if (!s.tiefe) { if (!await loadTiefe()) return toast('Porträt geht gerade nicht. Prüfe deine Internetverbindung.'); const t = await depth(small, 448); rest(); s.tiefe = { w: t.w, h: t.h, d: t.d }; } if (my !== token) return; const c = s.crop; if (!spot) { const F = shrink(small, 500); eyes.grab(F, F.width, F.height); const f = (eyes.detectFaces() || []).sort((a, b) => b.box.w - a.box.w)[0]; spot = f ? [f.box.x + f.box.w / 2, f.box.y + f.box.h * .55] : k.fd !== LOOK0.fd ? null : guess(s.tiefe); } if (spot) k.fd = at(s.tiefe, ...spot); k.soft ??= Math.round(Math.min(c.w * s.w, c.h * s.h) / Math.min(s.w, s.h) * 100) / 100; k.f = k.f || 2.8; changed(); } catch (e) { console.warn(e); toast('Das hat nicht geklappt. Versuch es noch mal.'); } finally { clearInterval(T); working = false; if (my === token && tab === 'portrait') tool(); }
+}
+// Stelle im gezeigten Bild in Anteile des ganzen Fotos umrechnen, mit Drehung, Spiegelung und Rahmen
+function spotAt(e) { const r = $('photo').getBoundingClientRect(), c = shot.crop; let dx = ((e.clientX - r.left) / r.width - .5) * c.w * shot.w, dy = ((e.clientY - r.top) / r.height - .5) * c.h * shot.h; if (shot.flip) dx = -dx; const a = (shot.rot || 0) * Math.PI / 180, x = c.x + c.w / 2 + (Math.cos(a) * dx - Math.sin(a) * dy) / shot.w, y = c.y + c.h / 2 + (Math.sin(a) * dx + Math.cos(a) * dy) / shot.h; return [Math.min(1, Math.max(0, x)), Math.min(1, Math.max(0, y))]; }
 function looks(T, k) {
   const s = el('div', { className: 'films' }), slot = el('div'), cards = FILMS.map(f => { const b = el('button', { onclick: () => { if (f.id !== k.film) { k.film = f.id; k.str = 1; mark(); changed(); } b.scrollIntoView({ inline: 'center', block: 'nearest', behavior: 'smooth' }); } }, el('canvas', { width: 144, height: 144 }), el('span', { textContent: f.name })); b.title = f.note; b.dataset.f = f.id; return b; });
   const mark = () => { cards.forEach(b => b.setAttribute('aria-pressed', b.dataset.f === k.film)); slot.replaceChildren(); if (k.film !== 'natur') slot.append(ruler({ name: 'Stärke', min: 0, max: 1, zero: 1, value: k.str, tick: .02, step: .01, px: 6, text: v => `Stärke ${num(v)}`, on: v => { k.str = v; changed(); } })); };
@@ -94,16 +115,18 @@ async function refind(e) {
 }
 
 
+// Kurzer gelber Rahmen an der Stelle, auf die scharfgestellt wurde
+function ring(e) { const E = $('easel'), r = E.getBoundingClientRect(), i = el('i', { className: 'aim' }); i.style.left = e.clientX - r.left + 'px'; i.style.top = e.clientY - r.top + 'px'; E.append(i); setTimeout(() => i.remove(), 900); }
 export function init(h) {
   hooks = h; $('dkSave').onclick = save; $('dkBack').onclick = cancel; $('dkReset').onclick = () => { const o = base(shot); shot.crop = { ...o.crop }; shot.flip = o.flip; shot.rot = 0; shot.look = { ...LOOK0, seed: shot.look.seed }; tool(); changed(); };
   new ResizeObserver(() => shot && small && draw()).observe($('easel'));
   // Finger auf dem Bild: halten zeigt das Original, beim Zuschneiden schieben und zoomen
-  const E = $('easel'), P = new Map(); let d0 = 0, c0 = null, hold = 0;
-  E.addEventListener('pointerdown', e => { if (!shot || e.target.closest('button')) return; if (tab !== 'schnitt') { hold = setTimeout(() => { before = true; draw(); }, 160); return; } E.setPointerCapture(e.pointerId); P.set(e.pointerId, { x: e.clientX, y: e.clientY }); c0 = { ...shot.crop }; d0 = 0; });
+  const E = $('easel'), P = new Map(); let d0 = 0, c0 = null, hold = 0, tapped = null;
+  E.addEventListener('pointerdown', e => { if (!shot || e.target.closest('button')) return; if (tab !== 'schnitt') { tapped = { x: e.clientX, y: e.clientY, t: Date.now() }; hold = setTimeout(() => { before = true; draw(); }, 260); return; } E.setPointerCapture(e.pointerId); P.set(e.pointerId, { x: e.clientX, y: e.clientY }); c0 = { ...shot.crop }; d0 = 0; });
   E.addEventListener('pointermove', e => { const o = P.get(e.pointerId); if (!o || !shot) return; const n = { x: e.clientX, y: e.clientY }, r = $('photo').getBoundingClientRect(), q = shot.crop;
     if (P.size === 1) { let dx = (n.x - o.x) / r.width * q.w * shot.w, dy = (n.y - o.y) / r.height * q.h * shot.h; if (shot.flip) dx = -dx; const a = (shot.rot || 0) * Math.PI / 180; q.x -= (Math.cos(a) * dx - Math.sin(a) * dy) / shot.w; q.y -= (Math.sin(a) * dx + Math.cos(a) * dy) / shot.h; }
     P.set(e.pointerId, n); if (P.size === 2) { const [a, b] = [...P.values()], d = Math.hypot(a.x - b.x, a.y - b.y); if (!d0) { d0 = d; c0 = { ...q }; } const k = Math.min(1 / Math.max(c0.w, c0.h) * 1.0001, Math.max(.12 / Math.min(c0.w, c0.h), d0 / d)), cx = c0.x + c0.w / 2, cy = c0.y + c0.h / 2; shot.crop = { x: cx - c0.w * k / 2, y: cy - c0.h * k / 2, w: c0.w * k, h: c0.h * k }; }
     keepIn(); changed(); });
-  const up = e => { clearTimeout(hold); if (before) { before = false; draw(); } P.delete(e.pointerId); d0 = 0; }; for (const n of ['pointerup', 'pointercancel', 'pointerleave']) E.addEventListener(n, up);
+  const up = e => { clearTimeout(hold); const q = tapped; tapped = null; if (q && e.type === 'pointerup' && tab === 'portrait' && shot?.look.f && shot.tiefe && Date.now() - q.t < 260 && Math.hypot(e.clientX - q.x, e.clientY - q.y) < 12) { const [x, y] = spotAt(e); shot.look.fd = at(shot.tiefe, x, y); ring(e); changed(); } if (before) { before = false; draw(); } P.delete(e.pointerId); d0 = 0; }; for (const n of ['pointerup', 'pointercancel', 'pointerleave']) E.addEventListener(n, up);
   E.addEventListener('wheel', e => { if (tab !== 'schnitt' || !shot) return; e.preventDefault(); const c = shot.crop, k = Math.min(1 / Math.max(c.w, c.h), Math.max(.12 / Math.min(c.w, c.h), Math.exp(e.deltaY * .0015))); shot.crop = { x: c.x + c.w * (1 - k) / 2, y: c.y + c.h * (1 - k) / 2, w: c.w * k, h: c.h * k }; keepIn(); changed(); }, { passive: false });
 }
