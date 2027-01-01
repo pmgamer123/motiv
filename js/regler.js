@@ -19,13 +19,14 @@ const T = {
   ev: { n: 'Belichtung', i: () => 'ev', v: () => plus(set.ev), on: () => Math.abs(set.ev) > .04, p: () => ruler({ name: 'Belichtung', min: -2, max: 2, value: set.ev, tick: .1, px: 11, text: plus, on: v => cam.setting('ev', Math.round(v * 10) / 10) }) },
   style: { n: 'Stile', i: () => 'style', v: styleName, on: () => set.style !== 'natur', p: styles },
   ratio: { n: 'Format', i: () => 'ratio', v: () => name(S.ratio), on: () => S.ratio !== '3:4', p: () => seg(cam.LIVE, S.ratio, cam.ratio) },
+  fix: { n: 'Automatik', i: () => 'wand', v: () => set.fix ? 'Ein' : 'Aus', on: () => set.fix, t: () => cam.setting('fix', !set.fix) },
   grid: { n: 'Raster', i: () => 'grid', v: () => set.grid ? 'Ein' : 'Aus', on: () => set.grid, t: () => cam.setting('grid', !set.grid) },
   res: { n: 'Auflösung', i: () => 'film', v: () => SIZES[set.res][2].replace(' HD', ''), on: () => set.res !== 1080, p: () => seg([[720, '720p'], [1080, '1080p'], [2160, '4K']], set.res, v => cam.setting('res', v)) },
   fps: { n: 'Bildrate', i: () => 'fps', v: () => `${set.fps} fps`, on: () => set.fps !== 30, p: () => seg([[24, '24'], [30, '30'], [60, '60']], set.fps, v => cam.setting('fps', v)) },
   mic: { n: 'Ton', i: () => set.mic ? 'mic' : 'micOff', v: () => set.mic ? 'Ein' : 'Aus', on: () => false, t: () => cam.setting('mic', !set.mic) },
   set: { n: 'Einstellungen', i: () => 'gear', v: () => '', on: () => false, t: () => { tray(false); hooks.settings(); } },
 };
-const SHOW = { foto: ['flash', 'night', 'timer', 'ev', 'style', 'ratio', 'grid', 'set'], portrait: ['f', 'flash', 'timer', 'ev', 'style', 'ratio', 'grid', 'set'], motiv: ['hunt', 'flash', 'timer', 'ev', 'style', 'ratio', 'grid', 'set'], video: ['light', 'timer', 'res', 'fps', 'mic', 'grid', 'set'] };
+const SHOW = { foto: ['flash', 'night', 'timer', 'ev', 'style', 'ratio', 'fix', 'set'], portrait: ['f', 'flash', 'timer', 'ev', 'style', 'ratio', 'fix', 'set'], motiv: ['hunt', 'fix', 'timer', 'ev', 'style', 'ratio', 'grid', 'set'], video: ['light', 'timer', 'res', 'fps', 'mic', 'grid', 'set'] };
 const NOTE = { aus: 'Die Suche startet, wenn du auf das Symbol neben dem Auslöser tippst.', find: 'Die Suche läuft von selbst. Ausgelöst wird, wenn du drückst.', auto: 'Sucht und fotografiert allein, sobald das Motiv ruhig in der Mitte ist.' };
 const note = () => { const e = $('tray').querySelector('.note'); if (e) e.textContent = NOTE[hunt()]; };
 
@@ -54,15 +55,18 @@ function styles() {
 
 /* Kopfleiste: was vom Üblichen abweicht, steht oben in der Mitte */
 function status() {
-  const box = $('status'), video = S.mode === 'video', chip = (k, t, i) => { const b = el('button', { onclick: () => T[k].p ? tray(true, k) : tray(true) }, ...(t ? [t] : [])); if (i) b.insertAdjacentHTML('afterbegin', icon(i)); b.setAttribute('aria-label', T[k].n); return b; }, L = [];
-  if (video) { if (!set.mic || S.mute) L.push(chip('mic', '', 'micOff')); } else { if (cam.night()) L.push(chip('night', '', 'moon')); if (S.mode === 'portrait') L.push(chip('f', 'ƒ' + komma(set.f))); if (set.style !== 'natur') L.push(chip('style', styleName())); if (Math.abs(set.ev) > .04) L.push(chip('ev', plus(set.ev))); if (S.ratio !== '3:4') L.push(chip('ratio', name(S.ratio))); if (S.mode === 'motiv' && hunt() === 'auto') L.push(chip('hunt', 'Auto', 'spark')); }
-  if (set.timer) L.push(chip('timer', `${set.timer} s`, 'timer')); const key = L.map(b => b.textContent + b.getAttribute('aria-label')).join('|'); if (box.dataset.k !== key) { box.dataset.k = key; box.replaceChildren(...L); } box.hidden = !L.length;
+  const quick = S.mode === 'motiv', box = $('status'), video = S.mode === 'video', chip = (k, t, i) => { const b = el('button', { onclick: () => T[k].p ? tray(true, k) : tray(true) }, ...(t ? [t] : [])); if (i) b.insertAdjacentHTML('afterbegin', icon(i)); b.setAttribute('aria-label', T[k].n); return b; }, L = [];
+  if (video) { if (!set.mic || S.mute) L.push(chip('mic', '', 'micOff')); } else { if (cam.night()) L.push(chip('night', '', 'moon')); if (S.mode === 'portrait') L.push(chip('f', 'ƒ' + komma(set.f))); if (set.style !== 'natur' && !quick) L.push(chip('style', styleName())); if (Math.abs(set.ev) > .04) L.push(chip('ev', plus(set.ev))); if (S.ratio !== '3:4' && !quick) L.push(chip('ratio', name(S.ratio))); if (S.mode === 'motiv' && hunt() === 'auto') L.push(chip('hunt', 'Auto', 'spark')); }
+  if (set.timer && !quick) L.push(chip('timer', `${set.timer} s`, 'timer')); const key = L.map(b => b.textContent + b.getAttribute('aria-label')).join('|'); if (box.dataset.k !== key) { box.dataset.k = key; box.replaceChildren(...L); } box.hidden = !L.length;
+  // Im Modus Motiv liegen Format, Timer, Blitz und Stil direkt oben
+  const F = $('flash'), home = quick ? $('topStyle').parentNode : $('picX').parentNode; if (F.parentNode !== home) home.insertBefore(F, quick ? $('topStyle') : $('picX'));
+  const q = S.ratio.split(':'), r = S.wide ? [...q].reverse() : q; $('topForm').querySelector('span').textContent = S.ratio; $('topForm').firstChild.style.aspectRatio = r.join('/'); $('topForm').classList.toggle('flatly', +r[0] > +r[1]); $('topTimer').classList.toggle('lit', set.timer > 0); $('topStyle').classList.toggle('lit', set.style !== 'natur');
   const f = $('fmt'); f.hidden = !video; f.textContent = `${SIZES[set.res][3]} · ${S.on && S.fps && video ? S.fps : set.fps}`; $('modes').mark?.(S.mode);
 }
 export function changed() { status(); if (open) { paint(); if (at && !SHOW[S.mode].includes(at)) go(); else if (!at && [...$('tray').querySelectorAll('.tile')].map(b => b.dataset.k).join() !== SHOW[S.mode].join()) go(null, true); } }
 export function init(h) {
   hooks = h; $('tray').inert = true; const m = seg(cam.MODES, S.mode, v => { tray(false); cam.mode(v); }); m.id = 'modes'; m.classList.add('glass'); m.setAttribute('aria-label', 'Modus'); $('modes').replaceWith(m);
-  $('more').onclick = () => tray(!open); $('fmt').onclick = () => tray(true, 'res'); $('flash').onclick = cam.flash;
+  $('more').onclick = () => tray(!open); $('fmt').onclick = () => tray(true, 'res'); for (const [id, k] of [['topForm', 'ratio'], ['topTimer', 'timer'], ['topStyle', 'style']]) { $(id).onclick = () => open && at === k ? tray(false) : tray(true, k); if (id !== 'topTimer') $(id).insertAdjacentHTML('beforeend', icon('next', 'chev')); } $('flash').onclick = cam.flash;
   // Auf Moduswahl oder Menü wischen
   const swipe = (e, up, down) => { let y = null, x = 0; e.addEventListener('pointerdown', q => { y = q.clientY; x = q.clientX; }); e.addEventListener('pointerup', q => { if (y == null) return; const d = q.clientY - y; if (Math.abs(d) > 26 && Math.abs(d) > Math.abs(q.clientX - x)) d < 0 ? up?.() : down?.(); y = null; }); e.addEventListener('pointercancel', () => { y = null; }); };
   swipe($('deck'), () => tray(true), () => tray(false)); swipe($('tray'), null, () => tray(false)); new ResizeObserver(() => m.mark(S.mode)).observe(m); status();

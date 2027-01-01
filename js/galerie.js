@@ -21,10 +21,12 @@ const dated = async (b, ts) => { const h = new Uint8Array(await b.slice(0, 2).ar
 
 /* ---------- Fertige Dateien ---------- */
 const files = new Map(); // id -> Datei in voller Größe
-const LOOK = ['exp', 'con', 'hi', 'lo', 'warm', 'tint', 'sat', 'grain', 'leak', 'dust', 'hal', 'vig', 'fade'];
+const LOOK = ['exp', 'con', 'hi', 'lo', 'warm', 'tint', 'sat', 'sharp', 'grain', 'leak', 'dust', 'hal', 'vig', 'fade'];
 // Unveränderte Fotos gehen ohne neues Rechnen und ohne Verlust hinaus
 const untouched = s => { const k = s.look, c = s.crop; return k.film === 'natur' && !LOOK.some(n => k[n]) && k.frame === 'keiner' && !k.date && !(k.f && s.tiefe) && !s.rot && !s.flip && c.w > .999 && c.h > .999; };
-export async function file(s, go = () => true, img) {
+const jobs = new Map(); // läuft schon? Dann nicht doppelt rechnen
+export async function file(s, go, img) { const on = await jobs.get(s.id); if (on) return on; const p = make(s, go, img); jobs.set(s.id, p); try { return await p; } finally { if (jobs.get(s.id) === p) jobs.delete(s.id); } }
+async function make(s, go = () => true, img) {
   if (isVideo(s)) { const type = s.mime || s.blob.type; return new File([s.blob], name(s, type), { type, lastModified: s.ts }); } const old = files.get(s.id); if (old) return old; let b = s.blob;
   if (!untouched(s)) { img ??= await load(s.blob); if (!go()) return null; const lab = shared(); lab.source(img); const out = mount(lab.render(s, 4096), s); lab.free(); b = await toBlob(out, .95); out.width = out.height = 1; }
   const f = new File([await dated(b, s.ts)], name(s, 'image/jpeg'), { type: 'image/jpeg', lastModified: s.ts }); files.set(s.id, f); while (files.size > MANY) files.delete(files.keys().next().value); return f;
@@ -43,7 +45,14 @@ export async function send(F, quiet) {
 const explain = () => DIRECT || store.pref.get('erklaert', false) ? true : new Promise(ok => { let r = false; const d = sheet(() => ok(r), el('h2', { textContent: 'In deine Fotos sichern' }), el('p', { textContent: 'Gleich öffnet sich das Teilen-Fenster. Tippe dort auf „Bild sichern“, dann liegt die Aufnahme in deiner Fotos-App. Das iPhone verlangt diesen einen Tipp bei jeder Web-App.' }), el('button', { className: 'wide', textContent: 'Weiter', onclick: () => { store.pref.set('erklaert', true); r = true; d.close(); } }), el('button', { className: 'wide', textContent: 'Abbrechen', onclick: () => d.close() })); });
 export const news = async () => (await store.all()).filter(s => !s.saved).reverse(); // älteste zuerst
 export async function mark(L) { for (const s of L) { s.saved = true; await store.put(s); } }
-let busy = false;
+let busy = false, warming = null;
+// Neue Aufnahmen im Hintergrund fertig rechnen, damit das Sichern gleich nach dem Tippen geht. idle: Die Kamera hat gerade nichts zu tun.
+export const warm = idle => warming ??= (async () => {
+  const seen = new Set(); for (;;) {
+    const s = (await news()).slice(0, MANY).find(s => !isVideo(s) && !s.pending && !files.has(s.id) && !seen.has(s.id)); if (!s) return; seen.add(s.id);
+    for (let i = 0, calm = 0; calm < 6; i++) { if (i > 90) return; await wait(100); calm = busy || !idle() ? 0 : calm + 1; } await file(s).catch(e => console.warn('Vorbereiten', e));
+  }
+})().finally(() => { warming = null; });
 // Sichert alles Neue oder nur die Aufnahmen in list. Ergebnis: wie viele es waren
 export async function save(list, quiet) {
   if (busy) return 0; busy = true;

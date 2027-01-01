@@ -16,15 +16,15 @@ export const FILMS = [
   F('kohle', 'Kohle', 3200, 'Schwarzweiß, hart', { bw: 1, con: .46, grain: .72, vig: .3 }),
 ];
 export const film = id => FILMS.find(f => f.id === id) || FILMS[0];
-export const LOOK0 = { film: 'natur', str: 1, exp: 0, con: 0, hi: 0, lo: 0, warm: 0, tint: 0, sat: 0, grain: 0, leak: 0, dust: 0, hal: 0, vig: 0, fade: 0, frame: 'keiner', text: '', date: false, seed: 1, f: 0, fd: .8 };
+export const LOOK0 = { film: 'natur', str: 1, exp: 0, con: 0, hi: 0, lo: 0, warm: 0, tint: 0, sat: 0, sharp: 0, grain: 0, leak: 0, dust: 0, hal: 0, vig: 0, fade: 0, frame: 'keiner', text: '', date: false, seed: 1, f: 0, fd: .8 };
 export const SLIDERS = {
-  anpassen: [['exp', 'Belichtung', -1, 1], ['con', 'Kontrast', -1, 1], ['hi', 'Lichter', -1, 1], ['lo', 'Schatten', -1, 1], ['warm', 'Wärme', -1, 1], ['tint', 'Tönung', -1, 1], ['sat', 'Sättigung', -1, 1], ['fade', 'Verblassen', 0, 1]],
+  anpassen: [['exp', 'Belichtung', -1, 1], ['con', 'Kontrast', -1, 1], ['hi', 'Lichter', -1, 1], ['lo', 'Schatten', -1, 1], ['warm', 'Wärme', -1, 1], ['tint', 'Tönung', -1, 1], ['sat', 'Sättigung', -1, 1], ['sharp', 'Schärfe', 0, 1], ['fade', 'Verblassen', 0, 1]],
   effekte: [['grain', 'Korn', 0, 1], ['leak', 'Lichtleck', 0, 1], ['hal', 'Glühen', 0, 1], ['dust', 'Staub', 0, 1], ['vig', 'Vignette', 0, 1]],
 };
 // Jeder Look steckt schon in den Reglern: Ein Regler zeigt Look plus eigene Änderung, gespeichert wird nur die Änderung.
 const PART = { con: .8, warm: .6, tint: .8, fade: 1, grain: 1, hal: 1, dust: 1, vig: 1 }, cap = (v, a, b) => Math.min(b, Math.max(a, v));
 const ofLook = (k, id) => id in PART ? film(k.film)[id] * k.str / PART[id] : 0, lookSat = k => 1 + (film(k.film).sat - 1) * k.str;
-export const read = (k, [id, , a, b]) => cap(id === 'sat' ? (1 + k.sat) * lookSat(k) - 1 : k[id] + ofLook(k, id), a, b);
+export const read = (k, [id, , a, b]) => cap(id === 'sat' ? (1 + k.sat) * lookSat(k) - 1 : (k[id] || 0) + ofLook(k, id), a, b);
 export const write = (k, [id], v) => { k[id] = id === 'sat' ? (1 + v) / lookSat(k) - 1 : v - ofLook(k, id); };
 export const FRAMES = [['keiner', 'Keiner'], ['buetten', 'Büttenrand'], ['weiss', 'Weiß'], ['sofort', 'Sofortbild'], ['negativ', 'Negativ'], ['streifen', 'Filmstreifen']];
 
@@ -33,7 +33,7 @@ in vec2 p; out vec2 v; void main(){ v=p*.5+.5; v.y=1.-v.y; gl_Position=vec4(p,0,
 const FS = `#version 300 es
 precision highp float; in vec2 v; out vec4 o; uniform sampler2D T;
 uniform vec4 crop; uniform vec2 src, res; uniform float rot, flip;
-uniform float exp_, con, hiA, loA, warm, tint, sat, grain, leak, dust, hal, vig, fade, bw, seed;
+uniform float exp_, con, hiA, loA, warm, tint, sat, grain, leak, dust, hal, vig, fade, bw, seed, shp;
 uniform vec3 sh, hi;
 float h1(vec2 p){ p=fract(p*vec2(123.34,456.21)+seed*.137); p+=dot(p,p+45.32); return fract(p.x*p.y); }
 float vn(vec2 p){ vec2 i=floor(p),f=fract(p); f=f*f*(3.-2.*f); return mix(mix(h1(i),h1(i+vec2(1,0)),f.x),mix(h1(i+vec2(0,1)),h1(i+vec2(1,1)),f.x),f.y); }
@@ -41,6 +41,9 @@ float lum(vec3 c){ return dot(c,vec3(.2627,.678,.0593)); }
 vec2 uvOf(vec2 q){ vec2 d=(q-.5); if(flip>.5) d.x=-d.x; d*=crop.zw*src; float c=cos(rot),s=sin(rot); d=vec2(c*d.x-s*d.y,s*d.x+c*d.y); return crop.xy+crop.zw*.5+d/src; }
 void main(){
   vec2 uv=uvOf(v); vec3 c=texture(T,uv).rgb;
+  if(shp>.001){ // Schärfe: feine Kanten betonen, Rauschen in Ruhe lassen
+    vec2 k=max(vec2(1.),crop.zw*src/1500.)/src; float a=lum(c),b=lum(texture(T,uv+k).rgb)+lum(texture(T,uv-k).rgb)+lum(texture(T,uv+vec2(k.x,-k.y)).rgb)+lum(texture(T,uv+vec2(-k.x,k.y)).rgb), e=a-b*.25;
+    c=max(c+sign(e)*min(max(abs(e)-.008,0.),.09)*shp*2.4,0.); }
   vec3 L=pow(c,vec3(2.2));
   if(hal>.001){ vec3 g=vec3(0); float w=0.; float lod=log2(max(1.,crop.z*src.x/220.));
     for(int i=0;i<16;i++){ float a=float(i)*2.39996, r=sqrt(float(i)+.5)*.011; vec2 k=vec2(cos(a),sin(a))*r; k.y*=res.x/res.y; vec3 t=textureLod(T,uvOf(v+k),lod).rgb; float m=smoothstep(.62,1.,lum(t)); g+=t*m; w+=1.; }
@@ -104,7 +107,7 @@ export class Lab {
     gl.uniform4f(u.crop, c.x, c.y, c.w, c.h); gl.uniform2f(u.src, this.w, this.h); gl.uniform2f(u.res, W, H);
     const n = (a, v) => gl.uniform1f(u[a], v);
     n('rot', (shot.rot || 0) * Math.PI / 180); n('flip', shot.flip ? 1 : 0);
-    n('exp_', k.exp); n('con', k.con * .8 + f.con * s); n('hiA', k.hi); n('loA', k.lo); n('warm', k.warm * .6 + f.warm * s); n('tint', k.tint * .8 + f.tint * s);
+    n('exp_', k.exp); n('shp', k.sharp || 0); n('con', k.con * .8 + f.con * s); n('hiA', k.hi); n('loA', k.lo); n('warm', k.warm * .6 + f.warm * s); n('tint', k.tint * .8 + f.tint * s);
     n('sat', Math.max(0, (1 + k.sat) * (1 + (f.sat - 1) * s))); n('bw', f.bw * s); n('grain', cap(k.grain + f.grain * s, 0, 1.3)); n('leak', k.leak); n('dust', cap(k.dust + f.dust * s, 0, 1));
     n('hal', cap(k.hal + f.hal * s, 0, 2)); n('vig', cap(k.vig + f.vig * s, 0, 2)); n('fade', cap(k.fade + f.fade * s, 0, 1)); n('seed', k.seed);
     gl.uniform3f(u.sh, ...f.sh.map(v => v * s)); gl.uniform3f(u.hi, ...f.hi.map(v => v * s));

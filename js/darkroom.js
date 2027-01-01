@@ -10,24 +10,20 @@ import { move, leaves } from './bewegung.js';
 import * as store from './store.js';
 import { load as loadTiefe, rest, depth, at, guess, tiefe as net } from './tiefe.js';
 import { BLENDEN } from './schaerfe.js';
+import { perfect, blend, pixels, keepIn as inside } from './perfekt.js';
 
 const TABS = [['anpassen', 'Anpassen', 'exp'], ['portrait', 'Porträt', 'person'], ['looks', 'Stile', 'style'], ['effekte', 'Effekte', 'spark'], ['rahmen', 'Rahmen', 'frame'], ['schnitt', 'Zuschnitt', 'crop']];
 let lab = null, shot = null, small = null, tab = 'anpassen', param = { anpassen: 'exp', effekte: 'grain' }, before = false, raf = 0, hooks = {}, token = 0, was = '', from = 'cam';
 
 const copy = s => JSON.stringify({ crop: s.crop, rot: s.rot || 0, flip: !!s.flip, look: s.look }), dirty = () => shot && copy(shot) !== was;
-// Gedrehter Ausschnitt muss im Bild bleiben
-function keepIn() {
-  const c = shot.crop, W = shot.w, H = shot.h, a = Math.abs((shot.rot || 0) * Math.PI / 180), co = Math.cos(a), si = Math.sin(a);
-  let w = c.w * W / 2, h = c.h * H / 2; const cx = c.x + c.w / 2, cy = c.y + c.h / 2, k = Math.min(1, W / 2 / (co * w + si * h), H / 2 / (si * w + co * h)); w *= k; h *= k;
-  const ex = (co * w + si * h) / W, ey = (si * w + co * h) / H, x = Math.min(1 - ex, Math.max(ex, cx)), y = Math.min(1 - ey, Math.max(ey, cy));
-  shot.crop = { x: x - w / W, y: y - h / H, w: 2 * w / W, h: 2 * h / H };
-}
+const keepIn = () => inside(shot);
 function draw() {
   cancelAnimationFrame(raf); raf = requestAnimationFrame(() => {
     if (!shot || !small) return; const d = Math.min(2, devicePixelRatio || 1), e = $('easel'), cut = tab === 'schnitt';
     const s = before ? { ...shot, look: { ...LOOK0, seed: shot.look.seed } } : cut ? { ...shot, look: { ...shot.look, frame: 'keiner', date: false } } : shot;
     const ph = $('photo'), w0 = ph.offsetWidth, h0 = ph.offsetHeight; mount(lab.render(s, Math.min(1600, Math.max(e.clientWidth, e.clientHeight) * d)), s, ph); fit();
-    const k = Math.max(w0 / ph.offsetWidth, h0 / ph.offsetHeight); if (w0 > 20 && Math.max(Math.abs(w0 - ph.offsetWidth), Math.abs(h0 - ph.offsetHeight)) > 12) move(ph, [{ transform: `scale(${k})`, opacity: .6 }, {}], 420); // neues Format: gleitet auf die neue Größe $('orig').hidden = !before;
+    const k = Math.max(w0 / ph.offsetWidth, h0 / ph.offsetHeight); if (w0 > 20 && Math.max(Math.abs(w0 - ph.offsetWidth), Math.abs(h0 - ph.offsetHeight)) > 12) move(ph, [{ transform: `scale(${k})`, opacity: .6 }, {}], 420); // neues Format: gleitet auf die neue Größe
+    $('orig').hidden = !before;
     $('grid3').hidden = !cut; if (cut) { const r = $('photo').getBoundingClientRect(), q = e.getBoundingClientRect(); Object.assign($('grid3').style, { left: r.left - q.left + 'px', top: r.top - q.top + 'px', width: r.width + 'px', height: r.height + 'px' }); }
   });
 }
@@ -66,15 +62,11 @@ function knobs(T, k) {
   const B = L.map(x => { const b = ico(x[0], x[1], () => { pick(x); to(b, 'smooth'); }, 'knob'); return b; }), ring = (b, x) => { b.style.setProperty('--v', read(k, x) / Math.max(Math.abs(x[2]), x[3])); b.classList.toggle('set', mine(x)); }, to = (b, behavior) => row.scrollTo({ left: b.offsetLeft + b.offsetWidth / 2 - row.clientWidth / 2, behavior });
   const pick = x => { param[tab] = x[0]; cap.textContent = x[1]; B.forEach((b, i) => b.setAttribute('aria-pressed', L[i] === x)); slot.replaceChildren(ruler({ name: x[1], min: x[2], max: x[3], value: read(k, x), tick: .02, step: .01, px: 6, text: num, on: v => { write(k, x, v); ring(B[L.indexOf(x)], x); changed(); } })); };
   B.forEach((b, i) => ring(b, L[i])); row.append(...B); if (tab === 'effekte') row.append(ico('dice', 'Muster neu würfeln', () => { k.seed = 1 + Math.floor(Math.random() * 90); changed(); toast('Neues Muster'); }, 'knob'));
-  if (tab === 'anpassen') { const a = ico('wand', 'Automatisch verbessern', () => { const o = auto(), on = Object.entries(o).every(([n, v]) => Math.abs(k[n] - v) < .005); for (const n in o) k[n] = on ? 0 : o[n]; B.forEach((b, i) => ring(b, L[i])); a.classList.toggle('set', !on); pick(L.find(x => x[0] === param[tab]) || L[0]); changed(); toast(on ? 'Automatik aus' : 'Automatisch verbessert'); }, 'knob'); a.style.setProperty('--v', 0); row.prepend(a); }
+  if (tab === 'anpassen') { const a = ico('wand', 'Automatisch verbessern', () => { const o = auto(), on = fixed(); for (const n in o) k[n] = on ? 0 : o[n]; B.forEach((b, i) => ring(b, L[i])); a.classList.toggle('set', !on); pick(L.find(x => x[0] === param[tab]) || L[0]); changed(); toast(on ? 'Automatik aus' : 'Automatisch verbessert'); }, 'knob'); a.style.setProperty('--v', 0); a.classList.toggle('set', fixed()); row.prepend(a); }
   T.append(cap, row, slot); const cur = L.find(x => x[0] === param[tab]) || L[0]; pick(cur); to(B[L.indexOf(cur)], 'instant');
 }
-// Zauberstab: Helligkeit, Kontrast und Farbe aus der Verteilung im Bild ableiten
-function auto() {
-  const c = document.createElement('canvas'), q = shot.crop; c.width = c.height = 96; const x = c.getContext('2d', { willReadFrequently: true }); x.drawImage(small, q.x * small.width, q.y * small.height, q.w * small.width, q.h * small.height, 0, 0, 96, 96); const d = x.getImageData(0, 0, 96, 96).data, Y = []; let r = 0, b = 0, sat = 0;
-  for (let i = 0; i < d.length; i += 4) { const a = d[i] / 255, g = d[i + 1] / 255, e = d[i + 2] / 255; Y.push(a * .3 + g * .59 + e * .11); r += a; b += e; sat += Math.max(a, g, e) - Math.min(a, g, e); } Y.sort((a, e) => a - e); const n = Y.length, p = v => Y[Math.floor(v * (n - 1))], lim = (v, a, e) => Math.round(Math.min(e, Math.max(a, v)) * 100) / 100, mid = p(.5), night = p(.9) < .3;
-  return { exp: night ? .12 : lim(Math.log2(.47 / Math.max(.08, mid)) * .3, -.3, .45), con: lim((.86 - (p(.98) - p(.02))) * .6, 0, .35), hi: p(.97) > .95 ? -.3 : 0, lo: p(.15) < .1 && !night ? .25 : p(.1) > .2 ? -.12 : .06, warm: lim((b - r) / n * .45, -.12, .12), sat: lim(.2 - sat / n * .35, .03, .16) };
-}
+// Zauberstab: dieselbe Automatik wie beim Fotografieren
+const auto = () => shot.fix ??= blend(perfect(...pixels(small, small.width, small.height, shot.crop)), shot.look.film), fixed = () => Object.entries(auto()).every(([n, v]) => Math.abs((shot.look[n] || 0) - v) < .005);
 // Porträt: Hintergrund unscharf, auch bei Fotos, die ohne Porträtmodus entstanden sind
 let working = false;
 function portrait(T, k) {

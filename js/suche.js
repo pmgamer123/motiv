@@ -73,13 +73,16 @@ export function search(view, getScene, { tap, alive = () => true, min = .24, zoo
 }
 
 export const BEST = 'Bester Ausschnitt'; // wenn sich nichts Bestimmtes erkennen lässt
+const DESK = /^(Computer|Laptop|Tastatur|Schreibtisch|Büro|Handy)$/, shown = (j, re = /^(Fernseher|Bildschirm)$/) => vocabulary().reduce((a, v, i) => a + (re.test(v.n) ? j.all[i] || 0 : 0), 0);
 const APE = /^(Affe|Gorilla)$/;
-export function words(j, scene, crop) {
+export function words(j, scene, crop, whole) { // whole: was im ganzen Bild zu sehen ist
   const face = scene?.faces?.some(f => iou(f.box, crop) > .08), person = !face && scene?.objects?.some(o => o.person && o.score > .45 && iou(o.box, crop) > .2), r = j.word.r, human = r === 4;
   // Der Gesichtsfinder verwechselt manchmal Katzen mit Menschen. Sieht die Bild-KI sicher etwas anderes und keinen Menschen, gilt das.
   const people = j.all.reduce((a, p, i) => a + (vocabulary()[i]?.r === 4 ? p : 0), 0), other = !APE.test(j.word.n) && j.p > .35 && (people < .03 || (r === 5 && j.p > .6));
   if (!face && !person && (j.dull > .5 || j.p < .2)) return { name: BEST, hint: 'Hier ist wenig los. Das ist der beste Ausschnitt.' };
   const w = (face || person) && !human && !other ? face ? { g: 'n', n: 'Gesicht', r: 4 } : { g: 'f', n: 'Person', r: 4 } : j.word;
+  // Gesicht oder Mensch nur auf einem Bildschirm? Die Bild-KI sieht das am Rand des Motivs und im ganzen Bild.
+  const on = (face || person || human) && !other && whole && shown(whole) > .16 && shown(j) > .11 && shown(j, DESK) < .06 ? shown(j, /^Fernseher$/) > shown(j, /^Bildschirm$/) ? ' im Fernseher' : ' auf dem Bildschirm' : '';
   const extra = j.also && j.also.r !== w.r ? ` ${title(j.also)} ${j.also.g === 'p' ? 'dürfen' : 'darf'} mit drauf.` : '';
-  return { name: title(w), hint: `Fokussiere auf ${aim(w)}.${extra}` };
+  return { name: title(w) + on, hint: `Fokussiere auf ${aim(w)}.${extra}` };
 }

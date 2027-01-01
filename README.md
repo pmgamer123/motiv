@@ -24,6 +24,7 @@ Auf dem iPhone in Safari öffnen, dann *Teilen* und *Zum Home-Bildschirm*.
 - **Wenig Licht:** Erscheint oben ein Mond, entsteht das Foto aus mehreren Bildern und rauscht weniger.
 - **Pfeil** neben dem Auslöser: sichert alle neuen Aufnahmen auf einmal in der Fotos-App. Auf dem iPhone im Teilen-Fenster auf „Bild sichern“ tippen.
 - **Rundes Bild** unten links: ansehen, teilen und sichern, bearbeiten, löschen
+- **Automatisch bearbeiten**: Helligkeit, Lichter, Schatten, Kontrast, Farbe und Schärfe stimmt die App bei jedem Foto selbst ab. Der Sucher zeigt es schon vorher, schief gehaltene Motive rückt sie gerade. Abschalten geht in den Einstellungen.
 
 Automatisch suchen, automatisch auslösen, nur gute Motive, Videoqualität und was die App sich merken soll, steht in den Einstellungen.
 
@@ -47,6 +48,7 @@ Bei jeder Änderung `VERSION` in `sw.js` hochzählen, bei neuen Modellen auch `L
 | `js/einstellungen.js` | Einstellungen mit Unterseiten |
 | `js/viewer.js` | Mediathek, einzelne Aufnahme, Teilen |
 | `js/darkroom.js` | Bearbeiten |
+| `js/perfekt.js` | Automatisches Bearbeiten |
 | `js/film.js` | Stile, Effekte, Rahmen (WebGL 2) |
 | `js/ui.js` | Symbole, Skala, Auswahl, Aktionsblatt |
 | `js/suche.js` | Umrahmt alles, was ein Motiv sein kann, und nimmt das Beste |

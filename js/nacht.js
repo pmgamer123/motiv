@@ -34,13 +34,13 @@ export async function merge(v, w, h, { n = 9, alive = () => true, each } = {}) {
   try {
     if (gl.checkFramebufferStatus(gl.FRAMEBUFFER) !== gl.FRAMEBUFFER_COMPLETE) { G = false; return null; }
     gl.viewport(0, 0, W, H); gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT); gl.useProgram(add.p); gl.uniform1i(add.u('T'), 0); gl.uniform1i(add.u('R'), 1); gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, R); gl.activeTexture(gl.TEXTURE0);
-    const cw = 160, ch = Math.round(160 * H / W), q = Math.round(Math.min(W, H) * .5), f = 224; let A, a, mean = 0, black = 0, last = -1;
+    const cw = 160, ch = Math.round(160 * H / W), q = Math.round(Math.min(W, H) * .5), f = 224; let A, a, mean = 0, black = 0, peak = 1, last = -1;
     for (let i = 0; i < n && alive(); i++) {
       for (let t = 0; t < 12 && v.currentTime === last; t++) await new Promise(r => setTimeout(r, 12)); last = v.currentTime; fx.drawImage(v, 0, 0, W, H); const B = gray(frame, 0, 0, W, H, cw, ch), b = gray(frame, (W - q) / 2, (H - q) / 2, q, q, f, f); let d = { x: 0, y: 0 };
-      if (!i) { A = B; a = b; const g = sx.getImageData(0, 0, f, f).data, Y = []; for (let j = 0; j < g.length; j += 16) Y.push((g[j] * .3 + g[j + 1] * .6 + g[j + 2] * .1) / 255); Y.sort((p, r) => p - r); black = Math.min(.1, Y[Y.length * .02 | 0]) * .85; mean = Y.reduce((p, r) => p + r, 0) / Y.length - black; } else { const c = offset(A, B, 4), s = (W / cw) / (q / f), e = offset(a, b, 4, c.x * s, c.y * s); d = { x: e.x * q / f / W, y: e.y * q / f / H }; }
+      if (!i) { A = B; a = b; const g = sx.getImageData(0, 0, f, f).data, Y = []; for (let j = 0; j < g.length; j += 16) Y.push((g[j] * .3 + g[j + 1] * .6 + g[j + 2] * .1) / 255); Y.sort((p, r) => p - r); black = Math.min(.1, Y[Y.length * .02 | 0]) * .85; mean = Y.reduce((p, r) => p + r, 0) / Y.length - black; peak = Y[Y.length * .94 | 0]; } else { const c = offset(A, B, 4), s = (W / cw) / (q / f), e = offset(a, b, 4, c.x * s, c.y * s); d = { x: e.x * q / f / W, y: e.y * q / f / H }; }
       gl.bindTexture(gl.TEXTURE_2D, i ? T : R); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, frame); gl.generateMipmap(gl.TEXTURE_2D); gl.uniform2f(add.u('d'), d.x, d.y); gl.uniform1f(add.u('first'), i ? 0 : 1); gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE); gl.drawArrays(gl.TRIANGLES, 0, 3); gl.disable(gl.BLEND); each?.((i + 1) / n); await new Promise(r => setTimeout(r, 24));
     }
-    gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.useProgram(end.p); gl.bindTexture(gl.TEXTURE_2D, S); gl.uniform1i(end.u('T'), 0); gl.uniform1f(end.u('k'), black * black); gl.uniform1f(end.u('g'), Math.min(6.5, Math.max(1, (.36 / Math.max(.03, mean)) ** 1.4))); gl.uniform2f(end.u('px'), 1 / W, 1 / H); gl.drawArrays(gl.TRIANGLES, 0, 3); return cv;
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.useProgram(end.p); gl.bindTexture(gl.TEXTURE_2D, S); gl.uniform1i(end.u('T'), 0); gl.uniform1f(end.u('k'), black * black); gl.uniform1f(end.u('g'), Math.min(6.5, Math.max(1, Math.min((.36 / Math.max(.03, mean)) ** 1.4, (.8 / Math.max(.05, peak)) ** 2)))); gl.uniform2f(end.u('px'), 1 / W, 1 / H); gl.drawArrays(gl.TRIANGLES, 0, 3); return cv;
   } catch (e) { console.warn('Nacht', e); G = false; return null; } finally { done(); }
 }
 export const free = () => { if (G) G.cv.width = G.cv.height = 1; };
