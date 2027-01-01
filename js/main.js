@@ -29,7 +29,7 @@ async function badge(src) { count(); if (!src) { const t = (await store.all())[0
 const idle = () => !cam.state.busy && !cam.state.work && !document.hidden && document.body.dataset.view === 'cam'; let saving = null;
 function onShot(...a) { const p = saving = keep(...a).finally(() => { if (saving === p) saving = null; }); return p; }
 async function keep(s, src, edit, later) { // later: Die Unschärfe fehlt noch, gleich kommt dieselbe Aufnahme fertig
-  navigator.storage?.persist?.().catch(() => { }); const t = await thumbOf(s, src); s.thumb = t.blob; s.pending = !!later; galerie.forget(s.id); const r = $('roll'); r.classList.remove('bump'); void r.offsetWidth; r.classList.add('bump'); badge(t.canvas);
+  navigator.storage?.persist?.().catch(() => { }); const t = await thumbOf(s, src); const again = !!s.thumb; s.thumb = t.blob; s.pending = !!later; galerie.forget(s.id); const r = $('roll'); if (!again) { r.classList.remove('bump'); void r.offsetWidth; r.classList.add('bump'); } badge(t.canvas);
   if (!await store.put(s) && !keep.told) { keep.told = true; toast('Speicher voll oder gesperrt. Sichere deine Aufnahmen gleich.'); } count(); if (edit) return dark.open(s);
   // Sofort sichern geht nur kurz nach dem Tippen auf den Auslöser. Klappt es nicht, bleibt die Aufnahme beim Pfeil liegen.
   if (cam.set.save && !later && (!s.auto || galerie.DIRECT) && await galerie.save([s], true)) count(); if (!later) galerie.warm(idle);
@@ -40,7 +40,10 @@ async function useFile(input) { const f = input.files?.[0]; input.value = ''; if
 for (const id of ['shoot', 'pickfile', 'import']) $(id).onchange = e => useFile(e.target);
 $('sample').onclick = async () => { const i = new Image(); i.src = 'img/beispiel.jpg'; await i.decode(); cam.startStill(i); };
 
-if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => { });
+if ('serviceWorker' in navigator) {
+  const sw = navigator.serviceWorker, old = !!sw.controller; sw.register('sw.js').catch(() => { });
+  if (old) sw.addEventListener('controllerchange', () => toast('Eine neue Version ist da. Sie gilt ab dem nächsten Start.'));
+}
 
 hydrate(); regler.init({ settings: () => prefs.open() }); prefs.init({ badge });
 cam.init({ show: v => show(v, self), shot: onShot, tray: regler.tray, changed: regler.changed }); viewer.init({ show, peek, cam: toCam, edit: dark.open, badge });

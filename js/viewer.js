@@ -1,5 +1,5 @@
 // Mediathek und Ansicht einer einzelnen Aufnahme: wischen, vergrößern, abspielen, teilen, löschen.
-import { load, shrink, shared, mount, toBlob, film } from './film.js';
+import { load, shrink, shared, mount, toBlob, film, LOOK0 } from './film.js';
 import * as galerie from './galerie.js';
 import { $, el, icon, ico, ask, sheet, toast, limit, komma } from './ui.js';
 import { move, leaves } from './bewegung.js';
@@ -62,7 +62,7 @@ function fill(i) { // Platz i mit dem kleinen Bild füllen, Videos bekommen ihre
 }
 async function settle() {
   const my = run, i = at, s = L[i]; if (!s) return; for (const k of [i, i - 1, i + 1]) fill(k); slides.forEach((d, k) => { if (Math.abs(k - i) > 2) d.replaceChildren(); else if (k !== i) { const v = d.querySelector('video'); if (v) { v.pause(); v.remove(); d.classList.remove('run'); } d.reset?.(); } });
-  $('vDay').textContent = day(s.ts); $('vTime').textContent = time(s.ts); $('vEdit').hidden = isVideo(s); $('vSeek').hidden = !isVideo(s); const go = () => my === run && at === i;
+  $('vDay').textContent = day(s.ts); $('vTime').textContent = time(s.ts); $('vEdit').hidden = isVideo(s); $('vOrig').hidden = !galerie.edited(s); was(false); $('vSeek').hidden = !isVideo(s); const go = () => my === run && at === i;
   if (isVideo(s)) { $('vPos').value = 0; $('vNow').textContent = '0:00'; $('vEnd').textContent = short(s.dur); return; }
   await Promise.all([wait(120), flown]); if (!go()) return; const im = slides[i].querySelector('img'), done = galerie.has(s.id); if (done) { im.src = url(done); return; }
   try { // erst passend für den Bildschirm, dann in Ruhe die volle Größe zum Teilen
@@ -80,12 +80,21 @@ function zoomable(d, im) { // zwei Finger oder Doppeltippen vergrößern, nach u
   const end = e => { if (!P.delete(e.pointerId)) return; if (P.size) return; const pinched = d0; d0 = 0; if (k <= 1.02) { k = 1; if (pulled) { const far = y; x = y = 0; if (far > 90 && e.type === 'pointerup') { pulled = false; leave(); return; } bars().forEach(b => move(b, [{ opacity: b.style.opacity }, { opacity: 1 }], 380)); move($('viewer'), [{ backgroundColor: $('viewer').style.backgroundColor }, { backgroundColor: '#000' }], 380).done.then(() => P.size || pull(false)); } y = 0; } put(420); if (moved || e.type !== 'pointerup') return; if (Date.now() - last < 280) { clearTimeout(timer); last = 0; if (k > 1) { k = 1; x = y = 0; } else { k = 2.5; x = (d.clientWidth / 2 - e.clientX) * 1.5; y = (d.clientHeight / 2 - e.clientY) * 1.5; } put(460); } else { last = Date.now(); timer = setTimeout(() => $('viewer').classList.toggle('bare'), 290); } };
   for (const n of ['pointerup', 'pointercancel']) d.addEventListener(n, end);
 }
+// Knopf halten zeigt dasselbe Foto so, wie die Kamera es sah. Kurzes Tippen zeigt es einen Moment.
+let old = null, held = 0;
+async function was(on) {
+  const me = ++held, d = slides[at], s = L[at], off = () => { $('vWas').hidden = true; $('slides').querySelectorAll('.was').forEach(e => e.remove()); }; if (!on || !d) return off();
+  try {
+    if (old?.s !== s) { old = { s, job: load(s.blob).then(async img => { const lab = shared(); lab.source(shrink(img, 2000)); return url(await toBlob(mount(lab.render({ ...s, look: { ...LOOK0, seed: s.look.seed, frame: s.look.frame, text: s.look.text, date: s.look.date } }, 1700), s), .9)); }) }; }
+    const i = el('img', { className: 'was', src: await old.job, alt: 'Original' }); await i.decode().catch(() => { }); if (me !== held || d !== slides[at]) return; off(); i.style.transform = d.querySelector('img').style.transform; d.append(i); $('vWas').hidden = false;
+  } catch (e) { old = null; console.warn('Original', e); }
+}
 function play() {
   const d = slides[at], s = L[at]; let v = d.querySelector('video'); if (v) { if (v.paused) v.play(); else v.pause(); return; }
   v = el('video', { src: url(s.blob), playsInline: true, controls: false }); v.setAttribute('playsinline', ''); const T = () => Number.isFinite(v.duration) ? v.duration : s.dur / 1000, show = () => { if (d !== slides[at]) return; $('vNow').textContent = short(v.currentTime * 1000); if (!play.drag) $('vPos').value = v.currentTime / T() * 1000; };
   v.onplay = () => { d.classList.add('run'); }; v.onpause = () => d.classList.remove('run'); v.ontimeupdate = show; v.onended = () => { v.currentTime = 0; $('viewer').classList.remove('bare'); }; v.onerror = () => { v.remove(); d.classList.remove('run'); toast('Dieses Video lässt sich hier nicht abspielen.'); }; v.onclick = play; d.insertBefore(v, d.lastChild); v.play().catch(() => { });
 }
-const quit = () => { slides.forEach(d => d.querySelector('video')?.pause()); $('slides').replaceChildren(); slides = []; $('slides').style.overflowX = ''; veil(); clean(); };
+const quit = () => { was(false); old = null; slides.forEach(d => d.querySelector('video')?.pause()); $('slides').replaceChildren(); slides = []; $('slides').style.overflowX = ''; veil(); clean(); };
 // Schließen: Das Foto fliegt zurück, woher es kam. to: lieber in die Mediathek
 async function leave(to) {
   if (to) from = to; const d = slides[at], im = d?.querySelector('img'); let land; const own = new Promise(ok => { land = ok; }); d?.querySelector('video')?.remove(); d?.classList.remove('run'); d?.querySelector('.play')?.remove();
@@ -104,6 +113,8 @@ export function init(h) {
   box.addEventListener('scroll', () => { const i = limit(Math.round(box.scrollLeft / box.clientWidth), 0, L.length - 1); if (i !== at && slides.length) { at = i; fill(i); fill(i + 1); fill(i - 1); clearTimeout(sT); sT = setTimeout(settle, 90); } }, { passive: true }); new ResizeObserver(() => { if (slides.length) box.scrollLeft = at * box.clientWidth; }).observe(box);
   $('vShare').onclick = async e => { const b = e.currentTarget, s = L[at], my = run; b.disabled = true; try { if (!galerie.has(s.id) && !isVideo(s)) toast('Foto wird vorbereitet …'); const f = await galerie.file(s, () => my === run); if (f && await galerie.send([f])) { await galerie.mark([s]); hooks.badge(); } } catch (x) { console.warn(x); toast('Das hat nicht geklappt. Versuch es noch mal.'); } b.disabled = false; };
   $('vDel').onclick = async () => { const s = L[at]; if (await ask(`${gone(1)} endgültig aus Motiv gelöscht. ${lost([s])}`, [isVideo(s) ? 'Video löschen' : 'Foto löschen', 'red']) !== 0) return; await store.del(s.id); galerie.forget(s.id); hooks.badge(); const n = L[at + 1] || L[at - 1], im = slides[at]?.querySelector('img'); if (im) await move(im, [{}, { opacity: 0, transform: 'scale(.8)' }], 260, leaves).done; n ? open(n.id, from) : from === 'roll' ? roll() : hooks.cam(); };
+  const V = $('vOrig'); let t0 = 0, offT = 0; V.addEventListener('pointerdown', e => { t0 = Date.now(); clearTimeout(offT); try { V.setPointerCapture(e.pointerId); } catch { } was(true); });
+  for (const n of ['pointerup', 'pointercancel']) V.addEventListener(n, () => { offT = setTimeout(() => was(false), Math.max(0, 1300 - (Date.now() - t0))); }); V.onclick = e => { if (e.detail === 0) { was(true); clearTimeout(offT); offT = setTimeout(() => was(false), 2000); } };
   const pos = $('vPos'); pos.oninput = () => { let v = slides[at]?.querySelector('video'); if (!v) { play(); v = slides[at].querySelector('video'); v.pause(); } play.drag = true; const s = L[at], T = Number.isFinite(v.duration) ? v.duration : s.dur / 1000; v.currentTime = pos.value / 1000 * T; $('vNow').textContent = short(pos.value / 1000 * T * 1000); }; pos.onchange = () => { play.drag = false; };
   $('pick').onclick = () => choose(!chosen); $('news').onclick = async () => { if (await galerie.save()) { hooks.badge(); L = (await store.all()).reverse(); fresh(); } };
   $('manyDel').onclick = async () => { const C = [...chosen]; if (!C.length || await ask(`${gone(C.length)} endgültig aus Motiv gelöscht. ${lost(C)}`, [C.length === 1 ? 'Löschen' : `${C.length} Aufnahmen löschen`, 'red']) !== 0) return; for (const s of C) { await store.del(s.id); galerie.forget(s.id); } hooks.badge(); roll(); };

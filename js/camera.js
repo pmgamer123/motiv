@@ -9,6 +9,7 @@ import { $, limit, lens, put, covered, komma } from './ui.js';
 import { perfect, blend, part, pixels, keepIn, inside, outside, KEYS, NONE } from './perfekt.js';
 import { move, feder } from './bewegung.js';
 import * as video from './video.js';
+import * as vorbild from './vorbild.js';
 import { merge, free as nightOff } from './nacht.js';
 import { tiefe, load as loadTiefe, rest as restTiefe, depth, at as depthAt, guess } from './tiefe.js';
 import { pref, cacheReady } from './store.js';
@@ -56,7 +57,7 @@ function layout(slide) { // slide: gleitet ins neue Format, statt zu springen
   const box = { width: S.W + 'px', height: S.H + 'px', left: Math.round(x0 + (x1 - x0 - w) / 2) + 'px', top: Math.round(y) + 'px' }, old = S.box; S.box = box; Object.assign(st.style, box); if (slide && old && Object.keys(box).some(k => box[k] !== old[k])) move(st, [old, box], GLIDE); st.style.setProperty('--top', S.top + 'px'); st.style.setProperty('--low', S.H - S.low + 'px'); st.classList.toggle('flat', w > W - 2 && !wide); c.classList.toggle('tall', tall);
   // Der Hinweis steht unter dem Bild. Ist dort kein Platz, schwebt er oben im Bild.
   S.under = under; c.classList.toggle('under', under); for (const [k, v] of [['--hx', x0 + (x1 - x0) / 2], ['--hy', under ? (y + h + edge + 14) / 2 : y + S.top + 12], ['--hw', w - 28]]) c.style.setProperty(k, Math.round(v) + 'px');
-  $('tray').style.setProperty('--deck', (wide ? 0 : deck.offsetHeight) + 'px');
+  vorbild.fit(S.W, S.H, S.top, S.low); $('tray').style.setProperty('--deck', (wide ? 0 : deck.offsetHeight) + 'px');
   if (S.src) { if (turned) { if (S.phase !== 'still') manual(); S.view = fullView(); } setView(S.view, 0); }
 }
 const GLIDE = 460; // Formatwechsel, ms
@@ -112,14 +113,14 @@ let fixT = 0; function refine(st) {
   if (o && KEYS.every(i => Math.abs(k[i] - o[i]) < .045)) return; S.fix = o ? Object.fromEntries(KEYS.map(i => [i, o[i] + (k[i] - o[i]) * .6])) : k; develop(true); // kleine Schwankungen lassen das Bild in Ruhe
 }
 // Der gewählte Stil live im Sucher, Bild für Bild auf der Grafikkarte. Wird es zu langsam, sinkt die Auflösung.
-const film = () => set.style === 'auto' ? 'natur' : set.style; let dev = null, liveOn = false; const liveC = document.createElement('canvas');
+const film = () => set.style === 'auto' ? 'natur' : set.style; let dev = null, liveOn = false, liveRun = 0; const liveC = document.createElement('canvas');
 function live() {
   if (liveOn || dev === false) return; try { dev ??= new Lab(); } catch (e) { console.warn('Stil live', e); dev = false; return; }
   // Die Werte gleiten: Erst sieht es aus wie vorher, dann entwickelt sich das Bild fertig
   const fix = all => { const k = set.fix && S.fix ? blend(S.fix, film()) : NONE; return all ? k : { ...NONE, exp: k.exp, con: k.con, sat: k.sat }; }; let cur = { ...fix() }, spot = null, off = 0, last = now();
-  liveOn = true; const v = $('video'), x = liveC.getContext('2d'); let q = 1, slow = 8; dev.cv.id = 'dev'; $('mirror').append(dev.cv);
+  liveOn = true; const me = ++liveRun, v = $('video'), x = liveC.getContext('2d'); let q = 1, slow = 8; dev.cv.id = 'dev'; $('mirror').append(dev.cv);
   const tick = () => {
-    const on = styled(); if (on) off = 0; else if (!S.on || S.still || S.mode === 'video' || $('cam').hidden || now() - (off ||= now()) > 360) { liveOn = false; dev.cv.remove(); develop(); return; }
+    if (me !== liveRun) return; const on = styled(); if (on) off = 0; else if (!S.on || S.still || S.mode === 'video' || $('cam').hidden || now() - (off ||= now()) > 360) { endLive(); develop(); return; }
     if (!document.hidden && S.W && v.videoWidth && !$('cam').hidden) {
       const t = now(), M = new DOMMatrix(getComputedStyle(v).transform), s = M.a || 1, h = S.W / As(), k = Math.min(1100, S.H * Math.min(2, devicePixelRatio || 1)) * q / S.H, W = Math.round(S.W * k), H = Math.round(S.H * k); if (liveC.width !== W || liveC.height !== H) { liveC.width = W; liveC.height = H; }
       x.drawImage(v, -M.e / (s * S.W) * S.sw, -M.f / (s * h) * S.sh, S.sw / s, S.H / (s * h) * S.sh, 0, 0, W, H); dev.source(liveC); const to = fix(on), e = 1 - Math.exp((last - t) / (on ? 190 : 110)), p = subject(); last = t; for (const i of KEYS) cur[i] += (to[i] - cur[i]) * e; if (p) spot = spot ? Object.fromEntries(Object.keys(p).map(i => [i, spot[i] + (p[i] - spot[i]) * .4])) : p;
@@ -129,6 +130,8 @@ function live() {
     v.requestVideoFrameCallback ? v.requestVideoFrameCallback(tick) : requestAnimationFrame(tick);
   }; tick();
 }
+// Steht die Kamera, kommen keine Bilder mehr. Dann muss das letzte weg, sonst verdeckt es alles Neue.
+function endLive() { if (!liveOn) return; liveOn = false; liveRun++; dev.cv.remove(); }
 /* ---------- Porträt ---------- */
 // Die Tiefe wird ein paarmal in der Sekunde neu geschätzt. Schwenkst du, passt sie kurz nicht mehr, dann blendet die Unschärfe aus.
 const deep = { t: null, fd: .9, k: 0, sig: null, z: 1, run: 0 };
@@ -231,7 +234,7 @@ function begin(e, w, h, my) {
   $('mirror').classList.toggle('on', S.front); layout(true); S.view = fullView(); setView(S.view); zoomUi(); if (ki()) models(); phase('still'); develop(); applySettings(); S.st = eyesOn(e); tint(S.st); refine(S.st); setTimeout(() => my === gen && $('ghost').classList.remove('on'), 90); loop(my);
 }
 // hide: Die Kamera macht Pause. Ihr letztes Bild bleibt unscharf stehen, bis sie wieder läuft.
-export function stop(hide = true) { if (hide) ghost(); if (S.rec) finish(); endFocus(); S.on = false; S.run++; zoomRun++; if (hide) gen++; S.stream?.getTracks().forEach(t => t.stop()); S.stream = S.track = null; $('video').srcObject = null; if (S.ahead) S.ahead.stop = true; S.ahead = null; S.lamp = false; }
+export function stop(hide = true) { if (hide) ghost(); if (S.rec) finish(); endFocus(); S.on = false; endLive(); S.run++; zoomRun++; if (hide) gen++; S.stream?.getTracks().forEach(t => t.stop()); S.stream = S.track = null; $('video').srcObject = null; if (S.ahead) S.ahead.stop = true; S.ahead = null; S.lamp = false; }
 function none(why) {
   S.on = false; phase('still'); $('cam').classList.add('off'); $('ghost').classList.remove('on'); $('nocam').hidden = false; hint('');
   const T = {
@@ -242,6 +245,7 @@ function none(why) {
 }
 function models() {
   const go = (k, f) => { if (got[k] === undefined) got[k] = 0; return f(n => { got[k] += n; }).then(ok => { if (ok) got[k] = TOTAL[k]; return ok; }); };
+  auge.lost ??= () => { S.models = null; got.auge = 0; if (S.on && ki()) models(); };
   if (!S.models) S.models = cacheReady.then(() => Promise.all([go('auge', loadAuge).then(ok => { if (!ok) S.models = null; }), (eyes.failed.objects ? Promise.resolve() : go('objects', f => eyes.load('objects', f))).then(() => eyes.failed.face || go('face', f => eyes.load('face', f)))]));
 }
 const progress = () => Math.min(99, Math.round((got.auge || 0) / TOTAL.auge * 100));
@@ -264,7 +268,7 @@ function peek() {
 const FLAT = .0003, fixed = (box, flat) => { let old = null; return { box, find: () => true, step(st) { return S.phase === 'ziel' || (flat ? new Tracker(st, this.box).contrast < FLAT * 6 : changed(old ??= sig(st)) < .1); } }; };
 export async function scan(tap = null) {
   if (!S.on || S.busy || !ki()) return; const my = ++S.run, alive = () => S.on && my === S.run; pref.set('scans', pref.get('scans', 0) + (S.phase === 'still' ? 1 : 0)); phase('suche'); S.hintTill = 0;
-  const t0 = now(); let a = !tap && fits(S.ahead) ? S.ahead : null, missed = 0; if (!a && S.ahead) S.ahead.stop = true;
+  if (!auge.ready) models(); const t0 = now(); let a = !tap && fits(S.ahead) ? S.ahead : null, missed = 0; if (!a && S.ahead) S.ahead.stop = true;
   // Ist die Bild-KI noch nicht da, warte ich kurz. Dauert es länger, müssen die einfachen Augen reichen.
   while (alive() && !auge.ready && !auge.failed && now() - t0 < (S.still ? 9e5 : progress() > 97 ? 6000 : 1500)) { hint(`Die Bild-KI lädt noch, ${progress()} %`); await wait(60); }
   while (alive()) {
@@ -311,6 +315,7 @@ async function arrive() {
     const st = S.st = eyesOn(S.src); if (S.hw || !set.zoom) { const k = set.zoom ? z / total() : 1, v = S.view, w = set.zoom ? v.w / k : g.track.box.w, h = set.zoom ? v.h / k : g.track.box.h, m = mid(set.zoom ? v : g.track.box); g.track.box = { x: m.x - w / 2, y: m.y - h / 2, w, h }; if (!g.track.find(st, .3)) g.track = new Tracker(st, { x: m.x - w / 2, y: m.y - h / 2, w, h }); }
   }
   phase('bereit'); S.ease = null; draw(); ping(); develop(); fixT = 0; if (set.fix) { S.st = eyesOn(S.src); S.faces = eyes.detectFaces() || []; S.fix = null; refine(S.st); }
+  const tips = pref.get('posen', 0); if (!S.still && !S.pose && tips < 2 && /(Person|Gesicht|Porträt|Paar|Freunde|Gruppe)$/.test(g.name)) { pref.set('posen', tips + 1); hint('Tipp: Das Männchen oben zeigt dir Posen.', 3400); }
 }
 async function retreat() { S.run++; const my = S.run; phase('suche'); await zoomTo(S.back || home(), 420); if (my === S.run && S.on) scan(); }
 const DIR = [['rechts', 1, 0], ['links', -1, 0], ['unten', 0, 1], ['oben', 0, -1]];
@@ -365,6 +370,11 @@ function step(dt, n) {
   if (S.phase === 'zoom') return; eyes.grab(S.src, S.sw, S.sh); const st = eyes.stats(S.prev, dt); S.prev = S.st = st; S.steady = (S.steady ?? 1) * .6 + st.steady * .4; S.sharp = Math.max(st.sharp, S.sharp * .995); if (n % 8 === 0) tint(st); refine(st);
   if (S.focus && now() - S.focus.t > 900 && changed(S.focus.sig) > .11) endFocus(); // andere Szene, wieder automatisch
   if (ki() && S.phase === 'still' && auge.ready && n % 2) peek();
+  if (vorbild.active() && n % 3 === 0) { // Köpfe für den Umriss. Ist ein Gesicht nicht zu sehen, hilft die Größe der ganzen Person, wenn ihre Füße mit im Bild sind.
+    if (S.phase === 'still') S.faces = eyes.detectFaces() || []; let L = S.faces.map(f => f.box).filter(b => b.w > .025);
+    if (L.length < vorbild.active().bodies.length && eyes.objects && n % 6 === 0) { const P = eyes.detectObjects().filter(o => o.person && o.score > .5 && o.box.y + o.box.h < .995).map(({ box: b }) => ({ x: b.x + b.w / 2 - b.h * .05, y: b.y, w: b.h * .1, h: b.h * .132 })); if (P.length >= vorbild.active().bodies.length) L = P; }
+    if (L.length || n % 6 === 0) vorbild.aim(L.map(onView).map(b => ({ x: b.x * S.W, y: b.y * S.H, w: b.w * S.W, h: b.h * S.H })));
+  }
   const g = S.goal; if (!g || (S.phase !== 'ziel' && S.phase !== 'bereit')) return;
   if (!g.j && auge.ready && S.phase === 'ziel') return scan(); // die Bild-KI ist inzwischen da und kann es besser
   if (!g.track.step(st)) { hint('Verloren. Ich suche neu.', 900); return S.phase === 'bereit' ? retreat() : scan(); }
@@ -414,9 +424,12 @@ async function photo(quick, shown) { // shown: So soll es aussehen, das zeigt de
       try { await i.decode(); if (Math.abs(i.naturalWidth / i.naturalHeight / As() - 1) > .03) throw new Error('anderes Format'); keep(i, i.naturalWidth, i.naturalHeight); } finally { URL.revokeObjectURL(u); } return;
     } catch (e) { console.warn('Foto, nehme das Livebild', e); S.noPhoto = true; }
     if (flash && S.torch && !S.front) { await torch(true); await wait(420); }
-    let best = -1, prev = null; for (let i = 0; i < (S.still ? 1 : 3); i++) { if (i) await wait(60); eyes.grab(S.src, S.sw, S.sh); const st = eyes.stats(prev); prev = st; let q = st.sharp; if (S.faces.length) { const f = eyes.detectFaces() || []; if (f.length) q *= 1.6 - Math.max(...f.map(v => v.blink)); } if (q > best) { best = q; keep(S.src, S.sw, S.sh); } } S.exact = !flash;
-    if (S.lamp) torch(false);
-  } finally { $('blink').classList.remove('light'); }
+    // Der beste Moment: das schärfste von drei Bildern. Blinzelt jemand oder wackelt es gerade, warte ich noch einen Augenblick auf ein besseres.
+    let best = -1, prev = null, more = true, t = now(); const t0 = t; for (let i = 0; i < (S.still ? 1 : 3) || (!S.still && more && i < 10 && now() - t0 < 900); i++) {
+      if (i) await wait(60); eyes.grab(S.src, S.sw, S.sh); const st = eyes.stats(prev, now() - t); t = now(); let q = st.sharp; more = !!prev && st.steady < .3; prev = st;
+      if (S.faces.length) { const f = eyes.detectFaces() || [], shut = f.filter(v => v.blink > .5).length; if (f.length) { q *= (1.5 - shut / f.length) * (1 + .12 * f.reduce((a, v) => a + v.smile, 0) / f.length); more ||= shut > 0; } } if (q > best) { best = q; keep(S.src, S.sw, S.sh); }
+    } S.exact = !flash;
+  } finally { if (S.lamp) torch(false); $('blink').classList.remove('light'); }
 }
 function torch(on) { S.lamp = on; return S.track?.applyConstraints({ ...S.base, advanced: [{ torch: on, ...(S.hw ? { zoom: S.z } : {}) }] }).catch(() => { }); }
 // Welcher Stil passt? Nach Rubrik des Motivs und Licht
@@ -474,7 +487,8 @@ export function mode(m) { if (m === S.mode && !S.still) return; if (S.rec || S.b
 export const MODES = [['video', 'Video'], ['foto', 'Foto'], ['portrait', 'Porträt'], ['motiv', 'Motiv']].filter(([m]) => m !== 'video' || video.can());
 
 /* ---------- Töne, Lage des Handys, Wasserwaage ---------- */
-let ac = null; const tone = (f, ms, v) => { if (!set.sound || !ac) return; const o = ac.createOscillator(), g = ac.createGain(), t = ac.currentTime; o.frequency.value = f; g.gain.setValueAtTime(v, t); g.gain.exponentialRampToValueAtTime(.0001, t + ms / 1000); o.connect(g).connect(ac.destination); o.start(t); o.stop(t + ms / 1000); };
+let ac = null; const wake = () => { if (!set.sound) return; try { ac ??= new (window.AudioContext || window.webkitAudioContext)(); if (ac.state !== 'running') ac.resume()?.catch?.(() => { }); } catch { } }; // Ton gibt der Browser nur nach einem Tippen frei
+const tone = (f, ms, v) => { if (!set.sound || !ac) return; const o = ac.createOscillator(), g = ac.createGain(), t = ac.currentTime; o.frequency.value = f; g.gain.setValueAtTime(v, t); g.gain.exponentialRampToValueAtTime(.0001, t + ms / 1000); o.connect(g).connect(ac.destination); o.start(t); o.stop(t + ms / 1000); };
 const click = () => { tone(1900, 40, .25); setTimeout(() => tone(900, 50, .2), 55); }, ping = () => tone(1320, 220, .16);
 let sensing = false, sign = -1;
 export async function level() { // braucht auf dem iPhone eine Erlaubnis, die nur nach einem Tippen gefragt werden darf
@@ -492,7 +506,7 @@ export async function level() { // braucht auf dem iPhone eine Erlaubnis, die nu
 }
 function applySettings(k) {
   $('raster').hidden = !set.grid; if (!set.level) $('level').hidden = true; const lit = S.mode === 'video' ? S.lamp : set.flash !== 'off'; put($('flash'), S.mode === 'video' ? 'torch' : { on: 'flash', off: 'flashOff', auto: 'flashAuto' }[set.flash]); $('flash').classList.toggle('lit', S.mode === 'video' ? lit : set.flash === 'on'); $('flash').setAttribute('aria-label', S.mode === 'video' ? 'Licht' : 'Blitz'); open(); hooks.changed?.();
-  if (k === 'level' && set.level) level(); if (k === 'sound' && set.sound) { ac ??= new (window.AudioContext || window.webkitAudioContext)(); ac.resume?.(); ping(); } if (k === 'style' || k === 'ev') develop(); if (k === 'fix') { S.fix = null; fixT = 0; develop(true); }
+  if (k === 'level' && set.level) level(); if (k === 'sound' && set.sound) { wake(); ping(); } if (k === 'style' || k === 'ev') develop(); if (k === 'fix') { S.fix = null; fixT = 0; develop(true); }
   if ((k === 'auto' || k === 'find') && set[k]) S.pending = true; if (k === 'auto' && !set.auto) S.taken = [];
   if (['res', 'fps', 'mic'].includes(k) && S.mode === 'video' && S.on && !S.rec) start();
 }
@@ -508,6 +522,8 @@ export function ratio(r) { if (r === S.ratio) return; S.ratio = r; pref.set('rat
   // Das Bild bleibt stehen, nur die Ränder fahren auf oder zu
   const o = S.at; manual(); layout(true); S.view = fullView(); setView(S.view); const n = S.at, k = o.W / n.W; move(S.src, [{ transform: `translate(${o.x}px,${o.y}px) scale(${o.s * k})` }, { transform: `translate(${n.x}px,${n.y}px) scale(${n.s})` }], GLIDE); zoomUi(); if (S.still) scan();
 }
+// Pose als Vorbild in den Sucher legen. Ohne Angabe verschwindet sie.
+export function pose(id) { const p = vorbild.show(id); S.pose = id || null; if (p) { hint(p.tip, 4600); if (!eyes.face && !eyes.failed.face) cacheReady.then(() => eyes.load('face')).catch(() => { }); } hooks.changed?.(); }
 export const frame = w => S.on && S.src ? snapshot(w) : null;
 
 /* ---------- Bedienung ---------- */
@@ -533,7 +549,7 @@ function gestures() {
   Z.addEventListener('pointerup', off); Z.addEventListener('pointercancel', off); Z.addEventListener('click', e => { if (e.detail === 0) { const v = steps()[[...Z.children].indexOf(e.target.closest('button'))]; if (v) zoomTo(v, 380); } }); // Tastatur
 }
 export function init(h) {
-  hooks = h; if (!LIVE.some(([v]) => v === S.ratio)) S.ratio = '3:4'; gestures(); new ResizeObserver(layout).observe($('cam')); applySettings();
+  hooks = h; document.addEventListener('click', wake, true); if (!LIVE.some(([v]) => v === S.ratio)) S.ratio = '3:4'; gestures(); new ResizeObserver(layout).observe($('cam')); applySettings();
   $('scan').onclick = () => { level(); if (S.phase === 'still') { if (!auge.ready) models(); const f = S.focus; scan(f && now() - f.t < 8000 ? { x: S.front ? 1 - f.x : f.x, y: f.y } : null); } else if (S.phase === 'bereit') { if (S.still) scan(); else { if (S.goal?.j) S.skip = [...S.skip, S.goal.j.f]; S.back = home(); retreat(); } } else { manual(); if (!S.still && Math.abs(total() - home()) > .05 && S.phase === 'still' && S.back) zoomTo(S.back, 300); } };
   $('shutter').onclick = () => { level(); press(); }; $('snap').onclick = () => S.rec && capture(false, true); $('pause').onclick = pause; $('ncRetry').onclick = () => start();
   $('video').addEventListener('resize', () => { const v = $('video'); if (!S.on || S.still || !v.videoWidth || (v.videoWidth === S.sw && v.videoHeight === S.sh)) return; S.sw = v.videoWidth; S.sh = v.videoHeight; if (S.phase !== 'still') manual(); S.prev = null; S.st = null; layout(); S.view = fullView(); setView(S.view); zoomUi(); }); // Handy gedreht

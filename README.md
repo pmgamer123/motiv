@@ -21,10 +21,13 @@ Auf dem iPhone in Safari öffnen, dann *Teilen* und *Zum Home-Bildschirm*.
 - **Zoomknöpfe** antippen oder zur Seite ziehen, dann kommt das Zoomrad
 - **Modus** unter dem Auslöser antippen oder im Bild zur Seite wischen. Beim Filmen gehen Pause und Fotos nebenbei.
 - **Porträt:** ins Bild tippen stellt scharf. Blende und Schärfe lassen sich auch später noch ändern.
+- **Posen:** 27 Vorlagen, allein oder zu zweit. Der Umriss liegt im Sucher und rückt auf die Person. Auf dem Foto ist er nicht zu sehen. Im Modus Motiv oben auf das Männchen tippen, sonst in den sechs Punkten auf *Posen*.
+- **Der beste Moment:** Blinzelt jemand oder wackelt das Handy, macht die App ein paar Bilder mehr und behält das beste.
 - **Wenig Licht:** Erscheint oben ein Mond, entsteht das Foto aus mehreren Bildern und rauscht weniger.
 - **Pfeil** neben dem Auslöser: sichert alle neuen Aufnahmen auf einmal in der Fotos-App. Auf dem iPhone im Teilen-Fenster auf „Bild sichern“ tippen.
 - **Rundes Bild** unten links: ansehen, teilen und sichern, bearbeiten, löschen
 - **Automatisch bearbeiten**: Helligkeit, Lichter, Schatten, Kontrast, Farbe und Schärfe stimmt die App bei jedem Foto selbst ab. Bist du auf dem gefundenen Motiv, misst die App genau dort und hebt es hervor. Der Sucher zeigt dann schon das fertige Bild. Schief gehaltene Motive rückt sie gerade. Abschalten geht in den Einstellungen.
+- **Vorher und nachher:** In der Ansicht den Knopf mit den zwei Hälften halten, dann ist das Original zu sehen.
 
 Automatisch suchen, automatisch auslösen, nur gute Motive, Videoqualität und was die App sich merken soll, steht in den Einstellungen.
 
@@ -33,7 +36,7 @@ Die App kennt über 800 Motive, von der Libelle bis zum Wasserturm. Ist sie unsi
 ## Aufbau
 
 Reine Web-App ohne Build-Schritt. Zum Ausprobieren `python3 -m http.server` im Ordner starten und `http://localhost:8000` öffnen.
-Bei jeder Änderung `VERSION` in `sw.js` hochzählen, bei neuen Modellen auch `LIB`.
+Bei jeder Änderung `VERSION` in `sw.js` hochzählen, bei neuen Modellen auch `LIB`. Die App startet immer sofort aus dem Speicher und holt eine neue Version im Hintergrund. Sie gilt ab dem nächsten Start.
 `sw.js` schickt außerdem die Kopfzeilen mit, die der Bild-KI ab dem zweiten Start einen zweiten Rechenkern erlauben.
 
 | Datei | Aufgabe |
@@ -47,9 +50,11 @@ Bei jeder Änderung `VERSION` in `sw.js` hochzählen, bei neuen Modellen auch `L
 | `js/regler.js` | Menü über dem Auslöser und Kopfleiste |
 | `js/einstellungen.js` | Einstellungen mit Unterseiten |
 | `js/viewer.js` | Mediathek, einzelne Aufnahme, Teilen |
+| `js/posen.js`, `js/vorbild.js` | Posen: Figuren und Umriss im Sucher |
 | `js/darkroom.js` | Bearbeiten |
 | `js/perfekt.js` | Automatisches Bearbeiten |
 | `js/film.js` | Stile, Effekte, Rahmen (WebGL 2) |
+| `js/bewegung.js` | Bewegungen und Übergänge |
 | `js/ui.js` | Symbole, Skala, Auswahl, Aktionsblatt |
 | `js/suche.js` | Umrahmt alles, was ein Motiv sein kann, und nimmt das Beste |
 | `js/auge.js`, `js/auge-worker.js` | Bild-KI: erkennt das Motiv und bewertet es |

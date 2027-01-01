@@ -7,8 +7,11 @@ export const SIZE = 113.2e6; // Modelle, Laufzeit und Wortschatz zusammen
 export const GOOD = .52;     // ab hier gilt ein Ausschnitt als gutes Motiv
 
 let worker = null, seq = 0, W = null, loading = null;
-const jobs = new Map();
-const call = (m, move = []) => new Promise((ok, no) => { const id = ++seq; jobs.set(id, { ok, no }); worker.postMessage({ id, ...m }, move); });
+const jobs = new Map(); let waited = 0;
+const call = (m, move = []) => new Promise((ok, no) => { if (!worker) return no(new Error('Auge ruht')); const id = ++seq; jobs.set(id, { ok, no }); worker.postMessage({ id, ...m }, move); });
+// Wird der Speicher knapp, beendet das Handy manchmal das Auge, ohne etwas zu sagen. Bleibt eine Antwort lange aus, startet es neu. Gezählt wird nur, solange die App zu sehen ist.
+const LATE = 12; function dead(why) { if (!auge.ready) return; console.warn('Auge startet neu:', why); auge.ready = false; const W = [...jobs.values()]; jobs.clear(); worker?.terminate(); worker = loading = null; waited = 0; for (const j of W) j.no(new Error(why)); auge.lost?.(); }
+setInterval(() => { if (!document.hidden && auge.ready) waited = jobs.size ? waited + 1 : 0; if (waited > LATE) dead('keine Antwort'); }, 1000);
 // Lädt in einen einzigen Speicherblock, damit das große Modell nicht mehrfach im Speicher liegt
 async function bytes(path, on) {
   const r = await fetch(url(path)); if (!r.ok) throw new Error(path + ' ' + r.status);
@@ -21,8 +24,8 @@ export const auge = { ready: false, failed: false };
 const cores = () => self.crossOriginIsolated && pref.get('kerne', 0) < 3 ? 2 : 1;
 async function boot([, wasm, net, bulk, frames], threads) {
   worker = new Worker(url('js/auge-worker.js'), { type: 'module' });
-  worker.onmessage = ({ data: m }) => { const j = jobs.get(m.id); jobs.delete(m.id); m.err ? j?.no(new Error(m.err)) : j?.ok(m.out); };
-  worker.onerror = e => { for (const j of jobs.values()) j.no(new Error(e.message || 'Worker')); jobs.clear(); };
+  worker.onmessage = ({ data: m }) => { waited = 0; const j = jobs.get(m.id); jobs.delete(m.id); m.err ? j?.no(new Error(m.err)) : j?.ok(m.out); };
+  worker.onerror = e => { const t = e.message || 'Worker'; if (auge.ready) return dead(t); for (const j of jobs.values()) j.no(new Error(t)); jobs.clear(); };
   await call({ net, bulk, wasm, frames, threads }, [net, bulk, wasm, frames]); await call({ px: new Uint8ClampedArray(4 * 65536), w: 256, h: 256 });
 }
 export function load(on) {
@@ -80,6 +83,7 @@ export function group(all, i) {
   const p = all[o] + kin[o].reduce((a, k) => a + all[k], 0); return all[i] > .42 || all[i] > p * .62 ? { i, p } : { i: o, p };
 }
 
+group.of = i => W.list[i].o ?? i; // zu welchem Oberbegriff gehört das Wort?
 export const words = () => W.list;
 const ART = { m: ['Der', 'den'], f: ['Die', 'die'], n: ['Das', 'das'], p: ['Die', 'die'] };
 export const title = w => `${ART[w.g][0]} ${w.n}`;

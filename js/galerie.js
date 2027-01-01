@@ -23,7 +23,8 @@ const dated = async (b, ts) => { const h = new Uint8Array(await b.slice(0, 2).ar
 const files = new Map(); // id -> Datei in voller Größe
 const LOOK = ['exp', 'con', 'hi', 'lo', 'warm', 'tint', 'sat', 'sharp', 'pop', 'grain', 'leak', 'dust', 'hal', 'vig', 'fade'];
 // Unveränderte Fotos gehen ohne neues Rechnen und ohne Verlust hinaus
-const untouched = s => { const k = s.look, c = s.crop; return k.film === 'natur' && !LOOK.some(n => k[n]) && k.frame === 'keiner' && !k.date && !(k.f && s.tiefe) && !s.rot && !s.flip && c.w > .999 && c.h > .999; };
+export const edited = s => !isVideo(s) && (s.look.film !== 'natur' || LOOK.some(n => s.look[n]) || !!(s.look.f && s.tiefe));
+const untouched = s => { const k = s.look, c = s.crop; return !edited(s) && k.frame === 'keiner' && !k.date && !s.rot && !s.flip && c.w > .999 && c.h > .999; };
 const jobs = new Map(); // läuft schon? Dann nicht doppelt rechnen
 export async function file(s, go, img) { const on = await jobs.get(s.id); if (on) return on; const p = make(s, go, img); jobs.set(s.id, p); try { return await p; } finally { if (jobs.get(s.id) === p) jobs.delete(s.id); } }
 async function make(s, go = () => true, img) {
@@ -44,7 +45,7 @@ export async function send(F, quiet) {
 }
 const explain = () => DIRECT || store.pref.get('erklaert', false) ? true : new Promise(ok => { let r = false; const d = sheet(() => ok(r), el('h2', { textContent: 'In deine Fotos sichern' }), el('p', { textContent: 'Gleich öffnet sich das Teilen-Fenster. Tippe dort auf „Bild sichern“, dann liegt die Aufnahme in deiner Fotos-App. Das iPhone verlangt diesen einen Tipp bei jeder Web-App.' }), el('button', { className: 'wide', textContent: 'Weiter', onclick: () => { store.pref.set('erklaert', true); r = true; d.close(); } }), el('button', { className: 'wide', textContent: 'Abbrechen', onclick: () => d.close() })); });
 export const news = async () => (await store.all()).filter(s => !s.saved).reverse(); // älteste zuerst
-export async function mark(L) { for (const s of L) { s.saved = true; await store.put(s); } }
+export async function mark(L) { const A = new Map((await store.all()).map(s => [s.id, s])); for (const s of L) { s.saved = true; const n = A.get(s.id); if (n) { n.saved = true; await store.put(n); } } } // inzwischen Gelöschtes bleibt gelöscht
 let busy = false, warming = null;
 // Neue Aufnahmen im Hintergrund fertig rechnen, damit das Sichern gleich nach dem Tippen geht. idle: Die Kamera hat gerade nichts zu tun.
 export const warm = idle => warming ??= (async () => {

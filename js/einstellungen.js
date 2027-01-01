@@ -49,10 +49,10 @@ function privacy() {
     group('', [act('Alle Aufnahmen löschen', async () => { const L = await store.all(); if (!L.length) return toast('Hier ist nichts zu löschen'); if (await ask(`${L.length === 1 ? 'Die Aufnahme wird' : `Alle ${L.length} Aufnahmen werden`} endgültig aus dieser App gelöscht.${(n => n ? ` ${n === 1 ? 'Eine ist' : `${n} sind`} noch nicht in deiner Fotos-App gesichert.` : '')(L.filter(s => !s.saved).length)}`, ['Alle löschen', 'red']) === 0) { for (const s of L) await store.del(s.id); count(); hooks.badge(); toast('Gelöscht'); } }, 'red')]),
   ]];
 }
-const about = () => ['Über Motiv', [
-  el('div', { className: 'brand' }, el('img', { src: 'icon-192.png', alt: '' }), el('h2', { textContent: 'Motiv' }), el('p', { textContent: 'Die Kamera, die das Motiv findet.' })),
+const about = () => { const v = el('small'); caches?.keys?.().then(K => { const n = Math.max(0, ...K.map(k => +/^motiv-v(\d+)$/.exec(k)?.[1] || 0)); if (n) v.textContent = `Version ${n}`; }).catch(() => { }); return ['Über Motiv', [
+  el('div', { className: 'brand' }, el('img', { src: 'icon-192.png', alt: '' }), el('h2', { textContent: 'Motiv' }), el('p', { textContent: 'Die Kamera, die das Motiv findet.' }), v),
   group('Mitgeliefert', [['Bilderkennung', 'SigLIP 2 und MediaPipe von Google (Apache 2.0)'], ['Porträt', 'Depth Anything V2 Small (Apache 2.0)'], ['Rechenkern', 'ONNX Runtime von Microsoft (MIT)'], ['Schriften', 'Inter, Instrument Serif, Courier Prime (OFL)'], ['Beispielfoto', 'Rachel Michetti (CC0)']].map(([a, b]) => el('div', { className: 'row text' }, el('b', { textContent: a }), el('small', { textContent: b })))),
-]];
+]]; };
 
 /* ---------- Blättern ---------- */
 function build(page, first) {
