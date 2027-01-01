@@ -1,30 +1,38 @@
-// Kamera: suchen, hinführen, heranzoomen, auslösen.
-// Ablauf (S.phase): still -> suche -> ziel -> zoom -> bereit. Koordinaten beziehen sich auf das ganze Kamerabild, 0..1.
+// Kamera: Sucher, Zoom, Belichtung, Foto und Video. Dazu die Motivsuche: suchen, hinführen, heranzoomen.
+// Ablauf der Suche (S.phase): still -> suche -> ziel -> zoom -> bereit. Koordinaten beziehen sich auf das ganze Kamerabild, 0..1.
 import { Eyes, saliency, horizon, Tracker } from './vision.js';
 import { mainSubject, propose, cropSize, clampCrop, iou } from './compose.js';
 import { auge, load as loadAuge, why, SIZE } from './auge.js';
 import { BEST, search, share, words } from './suche.js';
-import { LOOK0, toBlob } from './film.js';
+import { Lab, LOOK0, toBlob } from './film.js';
+import { $, limit, lens, put, covered, komma } from './ui.js';
+import * as video from './video.js';
 import { pref, cacheReady } from './store.js';
 
-const $ = id => document.getElementById(id), wait = ms => new Promise(r => setTimeout(r, ms)), now = () => performance.now();
-const limit = (v, a, b) => Math.min(b, Math.max(a, v)), mal = z => String(Math.round(z * 10) / 10).replace(/^0/, '');
+const wait = ms => new Promise(r => setTimeout(r, ms)), now = () => performance.now();
 export const RATIOS = { '3:4': 3 / 4, '4:5': 4 / 5, '1:1': 1, '9:16': 9 / 16, '4:3': 4 / 3, '16:9': 16 / 9 };
-export const LIVE = ['3:4', '4:5', '1:1', '9:16'];
+export const LIVE = [['3:4', '4:3'], ['9:16', '16:9'], ['4:5', '5:4'], ['1:1', '1:1']]; // Wert und Beschriftung
 export const eyes = new Eyes();
 const TOTAL = { auge: SIZE, objects: 6137176, face: 5010997 }, got = {};
 const SHARP = typeof ImageCapture === 'function' && !!ImageCapture.prototype.takePhoto; // echtes Foto statt Videobild
 
-export const set = { auto: false, find: false, strict: false, zoom: true, edit: true, look: true, grid: true, level: true, mirror: false, date: false, sound: false, timer: 0, flash: false, ...pref.get('set', {}) };
+/* ---------- Einstellungen ---------- */
+const DEF = { v: 2, find: false, zoom: true, auto: false, strict: false, style: 'natur', edit: false, date: false, res: 1080, fps: 30, mic: true, grid: true, level: true, mirror: false, sound: false, flash: 'auto', timer: 0, ev: 0 };
+const KEEP = { mode: false, flash: true, timer: false, ev: false, style: true, ratio: true };
+export const set = (() => {
+  const o = pref.get('set', {}); if ((o.v || 1) < 2) { o.flash = o.flash === true ? 'on' : 'auto'; o.edit = false; o.v = 2; delete o.look; }
+  const s = { ...DEF, ...o, keep: { ...KEEP, ...o.keep } }; for (const k of ['flash', 'timer', 'ev', 'style']) if (!s.keep[k]) s[k] = DEF[k]; return s;
+})();
 export function setting(k, v) { set[k] = v; pref.set('set', set); applySettings(k); }
+export function reset() { Object.assign(set, DEF, { keep: { ...KEEP } }); pref.set('set', set); for (const k of Object.keys(DEF)) applySettings(k); ratio('3:4'); }
 
 const S = {
-  on: false, src: null, sw: 0, sh: 0, still: false, front: false, stream: null, track: null, base: {}, ratio: pref.get('ratio', '3:4'),
-  hw: false, z: 1, zmin: 1, zmax: 5, view: { x: 0, y: 0, w: 1, h: 1 }, phase: 'still', goal: null, hold: 0, arm: 0, busy: false, taken: [], skip: [], ahead: null, shotSig: null, shotBox: null, W: 0, H: 0, faces: [], sharp: 1, run: 0,
+  on: false, src: null, sw: 0, sh: 0, still: false, front: false, stream: null, track: null, base: {}, ratio: set.keep.ratio ? pref.get('ratio', '3:4') : '3:4', mode: set.keep.mode && video.can() ? pref.get('mode', 'foto') : 'foto', wide: false,
+  hw: false, z: 1, zmin: 1, zmax: 5, view: { x: 0, y: 0, w: 1, h: 1 }, phase: 'still', goal: null, hold: 0, arm: 0, busy: false, taken: [], skip: [], ahead: null, shotSig: null, shotBox: null, W: 0, H: 0, top: 0, low: 0, faces: [], sharp: 1, run: 0, focus: null, rec: null, lamp: false, turn: 0,
 };
 export const state = S;
 let hooks = {}, gen = 0, zoomRun = 0;
-const Ao = () => RATIOS[S.ratio], As = () => S.sw / S.sh;
+const Ao = () => S.mode === 'video' && !S.still ? (S.on && S.sw ? S.sw / S.sh : S.wide ? 16 / 9 : 9 / 16) : S.wide ? 1 / RATIOS[S.ratio] : RATIOS[S.ratio], As = () => S.sw / S.sh;
 const fullView = () => { const c = cropSize(As(), Ao(), 1); return clampCrop({ x: (1 - c.w) / 2, y: (1 - c.h) / 2, ...c }); };
 const digital = () => fullView().w / S.view.w, total = () => S.z * digital();
 const mid = b => ({ x: b.x + b.w / 2, y: b.y + b.h / 2 });
@@ -32,45 +40,91 @@ const mid = b => ({ x: b.x + b.w / 2, y: b.y + b.h / 2 });
 const onView = b => { const v = S.view, w = b.w / v.w, x = (b.x - v.x) / v.w; return { x: S.front ? 1 - x - w : x, y: (b.y - v.y) / v.h, w, h: b.h / v.h }; };
 
 /* ---------- Anzeige ---------- */
+// Der Sucher liegt zwischen Kopfleiste und Auslöser. Hohe Formate laufen darunter durch, die Knöpfe schweben dann darüber.
 function layout() {
-  const room = document.querySelector('.room'), W = room.clientWidth, H = room.clientHeight; if (W < 50 || H < 50) return;
-  const w = Math.min(W - 16, H * Ao()); S.W = Math.round(w); S.H = Math.round(w / Ao());
-  $('stage').style.width = S.W + 'px'; $('stage').style.height = S.H + 'px'; if (S.src) setView(S.view, 0);
+  const c = $('cam'), W = c.clientWidth, H = c.clientHeight; if (W < 50 || H < 50) return;
+  const wide = innerWidth > innerHeight * 1.15 && innerHeight < 620, turned = wide !== S.wide; S.wide = wide; document.body.classList.toggle('wide', wide);
+  const bar = $('bar'), deck = $('deck'), a = Ao(), safe = parseFloat(getComputedStyle(bar).paddingTop) || 0, tall = !wide && a < .7, x0 = wide ? bar.offsetWidth : 0, x1 = wide ? W - deck.offsetWidth : W, y0 = wide ? 0 : tall ? safe : bar.offsetHeight, edge = H - deck.offsetHeight, y1 = wide || tall ? H : edge;
+  const w = Math.min(x1 - x0, (y1 - y0) * a), h = w / a, y = y0 + (y1 - y0 - h) / 2, st = $('stage'); S.W = Math.round(w); S.H = Math.round(h);
+  S.top = tall ? Math.max(0, bar.offsetHeight - y) : 0; S.low = tall ? Math.min(h, edge - y) : h;
+  Object.assign(st.style, { width: S.W + 'px', height: S.H + 'px', left: Math.round(x0 + (x1 - x0 - w) / 2) + 'px', top: Math.round(y) + 'px' }); st.style.setProperty('--top', S.top + 'px'); st.style.setProperty('--low', S.H - S.low + 'px'); st.classList.toggle('flat', w > W - 2 && !wide); c.classList.toggle('tall', tall);
+  $('tray').style.setProperty('--deck', (wide ? 0 : deck.offsetHeight) + 'px');
+  if (S.src) { if (turned) { if (S.phase !== 'still') manual(); S.view = fullView(); } setView(S.view, 0); }
 }
 function setView(v, ms = 0) {
-  S.view = v; const el = S.src; if (!el || !S.W) return; const s = 1 / v.w, h = S.W / As();
-  el.style.transition = ms ? `transform ${ms}ms cubic-bezier(.3,.05,.15,1)` : 'none'; el.style.width = S.W + 'px'; el.style.height = h + 'px';
-  el.style.transform = `translate(${-v.x * s * S.W}px,${-v.y * s * h}px) scale(${s})`;
+  S.view = v; const e = S.src; if (!e || !S.W) return; const s = 1 / v.w, h = S.W / As();
+  e.style.transition = ms ? `transform ${ms}ms cubic-bezier(.3,.05,.15,1)` : 'none'; e.style.width = S.W + 'px'; e.style.height = h + 'px';
+  e.style.transform = `translate(${-v.x * s * S.W}px,${-v.y * s * h}px) scale(${s})`;
 }
-export function hint(t, hold = 0) { if (now() < S.hintTill && !hold) return; if ($('hint').textContent !== t) $('hint').textContent = t; S.hintTill = hold ? now() + hold : 0; }
-const IDLE = 'Richte die Kamera aus und tippe auf ✦';
+// Hinweis oben im Sucher. hold: so lange (ms) bleibt er stehen, danach kommt der vorige zurück
+let under = '', hintT = 0;
+const say = t => { const e = $('hint'); if (t && e.textContent !== t) e.textContent = t; e.classList.toggle('on', !!t); };
+export function hint(t, hold = 0) { if (hold) { clearTimeout(hintT); S.hintTill = now() + hold; hintT = setTimeout(() => { S.hintTill = 0; say(under); }, hold); return say(t); } under = t; if (now() >= (S.hintTill || 0)) say(t); }
 function phase(p) {
-  S.phase = p; S.hold = S.arm = 0; $('cam').dataset.phase = p;
-  $('scan').setAttribute('aria-label', p === 'still' ? 'Motiv suchen' : p === 'bereit' ? 'Neu suchen' : 'Abbrechen');
-  $('bubScan').hidden = p !== 'still' || S.intro || pref.get('scans', 0) > 2; $('bubShoot').hidden = p !== 'bereit';
-  if (p === 'still') { S.goal = null; hint(IDLE); } else if (p === 'suche') hint('Ich suche das beste Motiv.'); if (p !== 'ziel' && p !== 'bereit') $('tag').hidden = true;
+  S.phase = p; S.hold = S.arm = 0; $('cam').dataset.phase = p; put($('scan'), p === 'still' ? 'spark' : p === 'bereit' ? 'redo' : 'close');
+  $('scan').setAttribute('aria-label', p === 'still' ? 'Motiv suchen' : p === 'bereit' ? 'Anderes Motiv suchen' : 'Abbrechen');
+  $('bubScan').hidden = p !== 'still' || S.mode !== 'foto' || !S.on || pref.get('scans', 0) > 2;
+  if (p === 'still') { S.goal = null; hint(''); } else if (p === 'suche') hint('Ich suche das beste Motiv.'); if (p !== 'ziel' && p !== 'bereit') $('tag').hidden = true; if (p === 'ziel') endFocus();
   if (p !== 'ziel') { $('frame').hidden = true; $('dash').style.opacity = 0; } $('cross').hidden = p !== 'ziel' && p !== 'bereit'; $('cross').classList.remove('ok'); open();
 }
 // Grau ist der Auslöser nur mit „Nur gute Motive“, solange noch keins gefunden ist
-function open() { $('shutter').classList.toggle('free', S.phase === 'bereit' || !set.strict); }
-
-/* ---------- Glas ---------- */
-// Gleitende Linse in Zoom und Reitern
-export function lens(box, b) { let l = box.querySelector('.lens'); if (!l) { l = document.createElement('i'); l.className = 'lens'; box.append(l); } if (!b?.offsetWidth) return; const v = `translateX(${b.offsetLeft}px)`; if (l.style.transform !== v || l.style.width !== b.offsetWidth + 'px') { l.style.width = b.offsetWidth + 'px'; l.style.transform = v; } }
-// Farben des Bilds weich hinter der Oberfläche. Winzige Leinwand, das kostet fast nichts.
-const au = $('aura').getContext('2d'), ap = document.createElement('canvas'); ap.width = 6; ap.height = 10;
-export function aura(src, sw, sh, k = 1) { const a = ap.getContext('2d'); a.imageSmoothingQuality = 'high'; a.drawImage(src, 0, 0, sw, sh, 0, 0, 6, 10); au.imageSmoothingQuality = 'high'; au.globalAlpha = k; au.drawImage(ap, .5, .5, 5, 9, 0, 0, 24, 48); au.globalAlpha = 1; }
+function open() { $('shutter').classList.toggle('free', S.mode === 'video' || S.phase === 'bereit' || !set.strict); }
 // Liegt Glas über hellem Bild, wird es dunkler getönt, damit die Schrift lesbar bleibt
-function tint(st) { const v = S.view, mean = (a, b) => { let s = 0, n = 0; for (let y = Math.floor((v.y + a * v.h) * st.h); y < (v.y + b * v.h) * st.h; y += 2) for (let x = Math.floor((v.x + v.w * .25) * st.w); x < (v.x + v.w * .75) * st.w; x += 2) { s += st.g[y * st.w + x] || 0; n++; } return s / n; }; for (const [id, a, b] of [['tag', 0, .14], ['zoom', .86, 1]]) { const e = $(id), m = mean(a, b), on = e.classList.contains('dim'); if (on ? m < .42 : m > .5) e.classList.toggle('dim', !on); } }
+function tint(st) { const v = S.view, mean = (a, b) => { let s = 0, n = 0; for (let y = Math.floor((v.y + a * v.h) * st.h); y < (v.y + b * v.h) * st.h; y += 2) for (let x = Math.floor((v.x + v.w * .25) * st.w); x < (v.x + v.w * .75) * st.w; x += 2) { s += st.g[y * st.w + x] || 0; n++; } return s / (n || 1); }, lo = S.low / S.H, up = S.top / S.H; for (const [ids, a, b] of [[['tag', 'hint'], up, up + .14], [['zoom'], lo - .14, lo]]) { const m = mean(a, b); for (const id of ids) { const e = $(id), on = e.classList.contains('dim'); if (on ? m < .42 : m > .5) e.classList.toggle('dim', !on); } } }
+// Beim Wechsel von Kamera, Modus oder Format bleibt das letzte Bild weichgezeichnet stehen, statt schwarz zu werden
+function ghost() { const g = $('ghost'); if (!S.on || !S.src || !S.W) return; try { const v = S.view; g.width = 48; g.height = Math.round(48 * S.H / S.W); g.getContext('2d').drawImage(S.src, v.x * S.sw, v.y * S.sh, v.w * S.sw, v.h * S.sh, 0, 0, g.width, g.height); g.style.transform = S.front ? 'scale(-1.12,1.12)' : 'scale(1.12)'; g.classList.add('on'); } catch { } }
+
+/* ---------- Belichtung und Stil ---------- */
+export const ev = () => limit(set.ev + (S.focus ? S.focus.ev + S.focus.drag : 0), -2, 2);
+const styled = () => S.on && !S.still && S.mode === 'foto' && set.style !== 'natur' && set.style !== 'auto';
+function develop() { const e = ev(); $('mirror').style.filter = !styled() && S.mode === 'foto' && !S.still && Math.abs(e) > .02 ? `brightness(${(2 ** (e / 2.2)).toFixed(3)})` : ''; if (styled()) live(); }
+// Der gewählte Stil live im Sucher, Bild für Bild auf der Grafikkarte. Wird es zu langsam, sinkt die Auflösung.
+let dev = null, liveOn = false; const liveC = document.createElement('canvas');
+function live() {
+  if (liveOn || dev === false) return; try { dev ??= new Lab(); } catch (e) { console.warn('Stil live', e); dev = false; return; }
+  liveOn = true; const v = $('video'), x = liveC.getContext('2d'); let q = 1, slow = 8; dev.cv.id = 'dev'; $('mirror').append(dev.cv);
+  const tick = () => {
+    if (!styled()) { liveOn = false; dev.cv.remove(); return; }
+    if (!document.hidden && S.W && v.videoWidth && !$('cam').hidden) {
+      const t = now(), M = new DOMMatrix(getComputedStyle(v).transform), s = M.a || 1, h = S.W / As(), k = Math.min(1100, S.H * Math.min(2, devicePixelRatio || 1)) * q / S.H, W = Math.round(S.W * k), H = Math.round(S.H * k); if (liveC.width !== W || liveC.height !== H) { liveC.width = W; liveC.height = H; }
+      x.drawImage(v, -M.e / (s * S.W) * S.sw, -M.f / (s * h) * S.sh, S.sw / s, S.H / (s * h) * S.sh, 0, 0, W, H); dev.source(liveC); dev.render({ crop: { x: 0, y: 0, w: 1, h: 1 }, look: { ...LOOK0, film: set.style, exp: ev() / 1.6 } }, Math.max(W, H));
+      slow = slow * .9 + (now() - t) * .1; if (slow > 26 && q > .4) { q *= .8; slow = 14; }
+    }
+    v.requestVideoFrameCallback ? v.requestVideoFrameCallback(tick) : requestAnimationFrame(tick);
+  }; tick();
+}
+// Antippen misst die Helligkeit an dieser Stelle, hoch und runter ziehen macht heller oder dunkler
+function focusAt(x, y) {
+  const st = S.st || eyesOn(S.src), v = S.view, cx = (v.x + (S.front ? 1 - x : x) * v.w) * st.w, cy = (v.y + y * v.h) * st.h, r = Math.max(2, v.w * st.w * .07); let s = 0, n = 0;
+  for (let j = Math.floor(cy - r); j <= cy + r; j++) for (let i = Math.floor(cx - r); i <= cx + r; i++) if (i >= 0 && j >= 0 && i < st.w && j < st.h) { s += st.g[j * st.w + i]; n++; }
+  S.focus = { x, y, ev: limit(Math.log2(.46 / Math.max(.05, s / (n || 1))) * .8, -.8, .8), drag: 0, sig: sig(st), t: now() };
+  const f = $('focus'); f.hidden = false; f.classList.remove('go', 'dim'); void f.offsetWidth; f.classList.add('go'); f.classList.toggle('left', x > .74); f.style.transform = `translate(${x * S.W}px,${y * S.H}px)`; f.style.setProperty('--sun', '0px'); calmFocus(); develop(); hooks.changed?.();
+}
+let focusT = 0; const calmFocus = () => { $('focus').classList.remove('dim'); clearTimeout(focusT); focusT = setTimeout(() => $('focus').classList.add('dim'), 1700); };
+function dragFocus(d) { const f = S.focus; f.drag = limit(d, -2, 2); $('focus').style.setProperty('--sun', -f.drag * 30 + 'px'); calmFocus(); develop(); }
+function endFocus() { if (!S.focus) return; S.focus = null; $('focus').hidden = true; develop(); hooks.changed?.(); }
 
 /* ---------- Zoom ---------- */
+const mal = z => { const t = komma(Math.round(z * 10) / 10).replace(',0', ''); return z < .95 ? t.replace(/^0/, '') : t; };
+const steps = () => (S.hw ? [S.zmin < 1 ? S.zmin : null, 1, 2, 5] : S.mode === 'video' ? [] : [1, 2, 5]).filter(z => z && z <= S.zmax + .01);
 function zoomUi() {
-  const L = S.hw ? [S.zmin < 1 ? S.zmin : null, 1, 2, 4.5, 9].filter(z => z && z <= S.zmax + .01) : [1, 2, 4.5], box = $('zoom');
-  if (box.dataset.l !== L.join()) { box.dataset.l = L.join(); box.replaceChildren(...L.map(v => { const b = document.createElement('button'); b.onclick = () => { manual(); zoomTo(v, 380); }; return b; })); }
-  const z = total(); let n = 0; L.forEach((v, i) => { if (Math.abs(Math.log(v / z)) < Math.abs(Math.log(L[n] / z))) n = i; });
-  L.forEach((v, i) => { const b = box.children[i], t = mal(i === n ? z : v) + (i === n && mal(z) !== mal(v) ? '×' : 'x'); if (b.textContent !== t) b.textContent = t; b.setAttribute('aria-pressed', i === n); });
-  lens(box, box.children[n]);
+  const L = steps(), box = $('zoom'); box.hidden = L.length < 2; if (box.hidden) return;
+  if (box.dataset.l !== L.join()) { box.dataset.l = L.join(); box.replaceChildren(...L.map(() => { const b = document.createElement('button'); b.append(document.createElement('span')); return b; })); }
+  const z = total(); let n = 0; L.forEach((v, i) => { if (z > v * .97) n = i; });
+  L.forEach((v, i) => { const b = box.children[i], t = i === n ? mal(z) + '×' : mal(v); if (b.textContent !== t) b.firstChild.textContent = t; b.setAttribute('aria-pressed', i === n); b.setAttribute('aria-label', `Zoom ${mal(v)}-fach`); });
+  lens(box, box.children[n]); if (S.dial) dial();
 }
+// Zoomrad: erscheint beim Ziehen über die Zoomknöpfe
+function dial() {
+  const c = $('dial'), W = S.W, H = 132, d = Math.min(3, devicePixelRatio || 1); if (c.width !== Math.round(W * d)) { c.width = Math.round(W * d); c.height = H * d; c.style.height = H + 'px'; } const x = c.getContext('2d'), R = Math.max(W * .82, 250), cx = W / 2, cy = 26 + R, per = .31, z = total(), A = v => Math.log2(v / z) * per;
+  x.setTransform(d, 0, 0, d, 0, 0); x.clearRect(0, 0, W, H); x.fillStyle = '#141416b8'; x.beginPath(); x.arc(cx, cy, R + 14, 0, 7); x.fill(); x.textAlign = 'center'; x.textBaseline = 'middle'; x.lineCap = 'round';
+  const line = (v, len, col, w) => { const a = A(v); if (Math.abs(a) > .75) return; const s = Math.sin(a), k = Math.cos(a); x.strokeStyle = col; x.lineWidth = w; x.beginPath(); x.moveTo(cx + s * R, cy - k * R); x.lineTo(cx + s * (R - len), cy - k * (R - len)); x.stroke(); };
+  const lo = S.hw ? S.zmin : 1, hi = S.hw ? S.zmax : 6; for (let v = lo; v <= hi + .001; v = Math.round((v + (v < 1.999 ? .1 : v < 4.999 ? .2 : .5)) * 10) / 10) line(v, 9, '#ffffff73', 1.2);
+  const font = '-apple-system,"SF Pro Text",Inter,sans-serif'; for (const v of [lo, 1, 2, 3, 5, 10].filter((v, i, a) => v >= lo && v <= hi && a.indexOf(v) === i)) { line(v, 14, '#fff', 1.6); const a = A(v); if (Math.abs(a) < .75 && Math.abs(a) > .1) { x.save(); x.translate(cx + Math.sin(a) * (R - 28), cy - Math.cos(a) * (R - 28)); x.rotate(a); x.fillStyle = '#ffffffd9'; x.font = '600 12px ' + font; x.fillText(mal(v), 0, 0); x.restore(); } }
+  x.strokeStyle = '#ffd60a'; x.lineWidth = 2.4; x.beginPath(); x.moveTo(cx, 20); x.lineTo(cx, 44); x.stroke(); x.fillStyle = '#ffd60a'; x.font = '600 17px ' + font; x.fillText(mal(z) + '×', cx, 64);
+}
+let dialT = 0; function showDial(on) { clearTimeout(dialT); if (on) { S.dial = true; $('dial').classList.add('on'); $('zoom').classList.add('off'); dial(); } else dialT = setTimeout(() => { S.dial = false; $('dial').classList.remove('on'); $('zoom').classList.remove('off'); }, 700); }
+let slideT = 0; function slide(z) { if (now() - slideT < 45) return; slideT = now(); zoomTo(limit(z, S.hw ? S.zmin : 1, S.hw ? S.zmax : 6), 0); }
 async function hardware(z) {
   const light = S.lamp ? { torch: true } : {};
   try {
@@ -87,45 +141,48 @@ async function zoomTo(z, ms = 650, at = null) {
   for (let k = ms ? 0 : 1; ; ) { k = ms ? Math.min(1, (now() - t0) / ms) : 1; const e = k * k * (3 - 2 * k); await hardware(from * (to / from) ** e); if (my !== zoomRun) return false; zoomUi(); if (k >= 1 || !S.hw) break; await wait(16); }
   await wait(120); return my === zoomRun;
 }
-const home = () => S.hw && S.zmin < 1 ? S.zmin : 1;
+// Start wie gewohnt bei 1×. Sucht die App allein, dann mit dem weitesten Blick.
+const home = () => S.hw && S.zmin < 1 && (set.find || set.auto) ? S.zmin : 1;
 function manual() { S.run++; if (S.phase !== 'still') phase('still'); }
 
 /* ---------- Kamera starten ---------- */
 export async function start() {
-  const my = ++gen; stop(false); S.still = false; hooks.show('cam'); $('cam').classList.remove('off'); $('nocam').hidden = true; hint('Kamera startet'); layout();
+  const my = ++gen; ghost(); stop(false); S.still = false; hooks.show('cam'); $('cam').classList.remove('off'); $('nocam').hidden = true; $('cam').dataset.mode = S.mode; layout();
   if (!navigator.mediaDevices?.getUserMedia) return none('unavailable');
   // Mit echtem Foto reicht ein kleineres Livebild, das läuft flüssiger
-  const size = SHARP && !S.noPhoto ? { width: { ideal: 1920 }, height: { ideal: 1440 } } : { width: { ideal: 4032 }, height: { ideal: 3024 } }, who = { facingMode: S.front ? 'user' : 'environment' };
-  let st; try { st = await navigator.mediaDevices.getUserMedia({ audio: false, video: { ...who, ...size } }); }
-  catch (e) { try { if (e.name === 'NotAllowedError' || e.name === 'NotFoundError') throw e; st = await navigator.mediaDevices.getUserMedia({ audio: false, video: who }); } catch (e2) { return my === gen && none(e2.name === 'NotFoundError' ? 'missing' : 'denied'); } }
+  const vid = S.mode === 'video', [vw, vh] = video.SIZES[set.res] || video.SIZES[1080], size = vid ? { width: { ideal: vw }, height: { ideal: vh }, frameRate: { ideal: set.fps } } : SHARP && !S.noPhoto ? { width: { ideal: 1920 }, height: { ideal: 1440 } } : { width: { ideal: 4032 }, height: { ideal: 3024 } }, who = { facingMode: S.front ? 'user' : 'environment' };
+  const ask = (video, audio) => navigator.mediaDevices.getUserMedia({ video, audio }), sound = vid && set.mic ? { echoCancellation: false, noiseSuppression: false } : false; let st = null, err;
+  for (const [v, a] of [[{ ...who, ...size }, sound], ...(sound ? [[{ ...who, ...size }, false]] : []), [who, false]]) { try { st = await ask(v, a); S.mute = !!sound && !a; break; } catch (e) { err = e; if (my !== gen) return; if (!a && (e.name === 'NotAllowedError' || e.name === 'NotFoundError')) break; } }
+  if (!st) return my === gen && none(err.name === 'NotFoundError' ? 'missing' : 'denied');
   if (my !== gen) return st.getTracks().forEach(t => t.stop());
   const v = $('video'); v.srcObject = S.stream = st; v.hidden = false; $('still').hidden = true; await v.play().catch(() => { });
   for (let i = 0; i < 80 && !v.videoWidth; i++) await wait(50);
   if (my !== gen) return; if (!v.videoWidth) return none('denied');
   const tr = S.track = st.getVideoTracks()[0], info = tr.getSettings?.() || {}, cap = tr.getCapabilities?.() || {};
-  S.front = info.facingMode ? info.facingMode === 'user' : S.front; S.base = size; S.torch = !!cap.torch; S.zoomFails = 0;
+  S.front = info.facingMode ? info.facingMode === 'user' : S.front; S.base = size; S.torch = !!cap.torch; S.zoomFails = 0; S.lamp = false; S.fps = Math.round(info.frameRate || set.fps);
   S.hw = !!(cap.zoom && cap.zoom.max > cap.zoom.min * 1.5); S.zmin = S.hw ? cap.zoom.min : 1; S.zmax = S.hw ? cap.zoom.max : 5; S.z = S.hw ? info.zoom || 1 : 1;
   tr.onended = () => S.on && !document.hidden && none('denied');
-  begin(v, v.videoWidth, v.videoHeight, my); if (S.hw && Math.abs(S.z - home()) > .02) await zoomTo(home(), 0);
-  if (my === gen && (set.find || set.auto) && !S.intro) scan();
+  const z0 = vid ? 1 : home(); begin(v, v.videoWidth, v.videoHeight, my); if (S.hw && Math.abs(S.z - z0) > .02) await zoomTo(z0, 0); if (my !== gen) return;
+  if (S.mute) hint('Ohne Ton: Das Mikrofon ist nicht freigegeben.', 3200);
+  if (!vid && (set.find || set.auto)) scan();
 }
 // Einzelbild statt Live-Kamera: gleiche Suche, nur ohne Schwenken
 export function startStill(img) {
-  const my = ++gen; stop(false); hooks.show('cam'); const c = $('still'), w = img.naturalWidth || img.width, h = img.naturalHeight || img.height, k = Math.min(1, 4096 / Math.max(w, h));
+  const my = ++gen; stop(false); S.still = true; S.mode = 'foto'; hooks.show('cam'); $('cam').dataset.mode = 'foto'; const c = $('still'), w = img.naturalWidth || img.width, h = img.naturalHeight || img.height, k = Math.min(1, 4096 / Math.max(w, h));
   c.width = Math.round(w * k); c.height = Math.round(h * k); c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
-  $('video').hidden = true; c.hidden = false; S.still = true; S.front = S.hw = false; S.z = S.zmin = 1; S.track = null; begin(c, c.width, c.height, my); S.intro = false; $('intro').hidden = true; scan();
+  $('video').hidden = true; c.hidden = false; S.front = S.hw = false; S.z = S.zmin = 1; S.track = null; begin(c, c.width, c.height, my); scan();
 }
-function begin(el, w, h, my) {
-  Object.assign(S, { src: el, sw: w, sh: h, on: true, faces: [], sharp: 1, prev: null, last: null, hintTill: 0 }); $('cam').classList.remove('off'); $('nocam').hidden = true;
-  $('mirror').classList.toggle('on', S.front); S.view = fullView(); layout(); setView(fullView()); zoomUi(); models(); phase('still'); aura(el, w, h); tint(eyesOn(el)); loop(my);
+function begin(e, w, h, my) {
+  Object.assign(S, { src: e, sw: w, sh: h, on: true, faces: [], sharp: 1, prev: null, last: null, hintTill: 0, st: null }); $('cam').classList.remove('off'); $('cam').classList.toggle('pic', S.still); $('nocam').hidden = true;
+  $('mirror').classList.toggle('on', S.front); layout(); S.view = fullView(); setView(S.view); zoomUi(); if (S.mode === 'foto') models(); phase('still'); develop(); applySettings(); S.st = eyesOn(e); tint(S.st); setTimeout(() => my === gen && $('ghost').classList.remove('on'), 90); loop(my);
 }
-export function stop(hide = true) { S.on = false; S.run++; zoomRun++; if (hide) gen++; S.stream?.getTracks().forEach(t => t.stop()); S.stream = S.track = null; $('video').srcObject = null; S.ahead = null; }
+export function stop(hide = true) { if (S.rec) finish(); endFocus(); S.on = false; S.run++; zoomRun++; if (hide) { gen++; $('ghost').classList.remove('on'); } S.stream?.getTracks().forEach(t => t.stop()); S.stream = S.track = null; $('video').srcObject = null; if (S.ahead) S.ahead.stop = true; S.ahead = null; S.lamp = false; }
 function none(why) {
-  S.on = false; phase('still'); $('cam').classList.add('off'); $('nocam').hidden = false; $('intro').hidden = true; hint('', 1);
+  S.on = false; phase('still'); $('cam').classList.add('off'); $('ghost').classList.remove('on'); $('nocam').hidden = false; hint('');
   const T = {
-    unavailable: ['Live geht hier nicht.', 'Dieser Browser gibt die Live-Kamera nicht frei. Öffne die App in Safari oder Chrome. Ein einzelnes Foto kannst du trotzdem machen, Motiv findet darin den besten Ausschnitt.'],
-    denied: ['Kamera ist noch aus.', 'Erlaube den Zugriff, damit Motiv sehen kann, was du siehst. Das Livebild bleibt auf deinem Gerät.'],
-    missing: ['Keine Kamera gefunden.', 'Nimm ein Foto aus der Mediathek, Motiv findet darin den besten Ausschnitt.'],
+    unavailable: ['Live geht hier nicht', 'Dieser Browser gibt die Live-Kamera nicht frei. Öffne die App in Safari oder Chrome. Ein einzelnes Foto kannst du trotzdem machen, Motiv findet darin den besten Ausschnitt.'],
+    denied: ['Kein Zugriff auf die Kamera', 'Erlaube den Zugriff, damit Motiv sehen kann, was du siehst. Das Livebild bleibt auf deinem Gerät.'],
+    missing: ['Keine Kamera gefunden', 'Nimm ein Foto aus der Mediathek, Motiv findet darin den besten Ausschnitt.'],
   }[why]; $('ncT').textContent = T[0]; $('ncP').textContent = T[1]; $('ncRetry').hidden = why !== 'denied';
 }
 function models() {
@@ -151,7 +208,7 @@ function peek() {
 // Lässt sich im Bild nichts festhalten, bleibt das Ziel in der Mitte, bis dort etwas auftaucht oder sich das Bild ändert
 const FLAT = .0003, fixed = (box, flat) => { let old = null; return { box, find: () => true, step(st) { return S.phase === 'ziel' || (flat ? new Tracker(st, this.box).contrast < FLAT * 6 : changed(old ??= sig(st)) < .1); } }; };
 export async function scan(tap = null) {
-  if (!S.on || S.busy) return; const my = ++S.run, alive = () => S.on && my === S.run; pref.set('scans', pref.get('scans', 0) + (S.phase === 'still' ? 1 : 0)); phase('suche'); S.hintTill = 0;
+  if (!S.on || S.busy || (S.mode === 'video' && !S.still)) return; const my = ++S.run, alive = () => S.on && my === S.run; pref.set('scans', pref.get('scans', 0) + (S.phase === 'still' ? 1 : 0)); phase('suche'); S.hintTill = 0;
   const t0 = now(); let a = !tap && fits(S.ahead) ? S.ahead : null, missed = 0; if (!a && S.ahead) S.ahead.stop = true;
   // Ist die Bild-KI noch nicht da, warte ich kurz. Dauert es länger, müssen die einfachen Augen reichen.
   while (alive() && !auge.ready && !auge.failed && now() - t0 < (S.still ? 9e5 : progress() > 97 ? 6000 : 1500)) { hint(`Die Bild-KI lädt noch, ${progress()} %`); await wait(60); }
@@ -160,7 +217,7 @@ export async function scan(tap = null) {
     while (alive() && a.hunt && !a.hunt.done && (S.still || a.hunt.n < needed(now() - a.t))) await wait(12);
     if (!alive()) return; const scene = a.scene, at = a.view, r = a.hunt?.best(set.auto ? S.taken : S.skip) || simple(scene), w = r.name ? r : words(r.j, scene, r.crop), box = { x: at.x + r.crop.x * at.w, y: at.y + r.crop.y * at.h, w: r.crop.w * at.w, h: r.crop.h * at.h };
     // Es gibt immer ein Bestes. Ausnahmen: „Nur gute Motive“ ist an, oder der Selbstauslöser hatte diese Ansicht schon und sieht an keiner anderen Stelle etwas Neues.
-    const seen = set.auto && S.shotSig && changed(S.shotSig) <= .1, same = seen && S.shotBox && Math.max(share(box, S.shotBox), share(S.shotBox, box)) > .3, fresh = r.ok && !r.old && !same && w.name !== BEST;
+    const seen = set.auto && S.shotSig && apart(a.sig, S.shotSig) <= .1, same = seen && S.shotBox && Math.max(share(box, S.shotBox), share(S.shotBox, box)) > .3, fresh = r.ok && !r.old && !same && w.name !== BEST;
     if (set.strict ? (set.auto ? fresh : r.ok) : !seen || fresh) {
       if (r.old) S.skip = []; const t = new Tracker(a.st, box), goal = { ...w, j: r.j || null }, flat = t.contrast < FLAT;
       if (S.still || (!flat && t.find(eyesOn(S.src), 1, .55))) S.goal = { ...goal, track: t };
@@ -173,7 +230,7 @@ export async function scan(tap = null) {
     const t2 = now(), old = a.sig; a = null; tap = null; while (alive() && now() - t2 < 4000 && !(now() - t2 > 400 && changed(old) > .045 && S.steady > .45)) await wait(60);
     if (now() - t0 > (set.find || set.auto ? 9e5 : 45000)) break;
   }
-  if (alive()) { phase('still'); hint(S.still ? IDLE : 'Nichts Gutes gefunden. Such dir eine andere Ecke und tippe auf ✦', 3500); }
+  if (alive()) { phase('still'); if (!S.still) hint('Nichts Gutes gefunden. Such dir eine andere Ecke.', 3500); }
 }
 function snapshot(w = 768) { const c = document.createElement('canvas'), v = S.view; c.width = w; c.height = Math.round(w / Ao()); c.getContext('2d', { willReadFrequently: true }).drawImage(S.src, v.x * S.sw, v.y * S.sh, v.w * S.sw, v.h * S.sh, 0, 0, c.width, c.height); return c; }
 function eyesOn(src) { eyes.grab(src, S.sw, S.sh); return eyes.stats(null); }
@@ -184,7 +241,9 @@ function simple(scene) {
   return { ok: !!p && p.score > .6 && sub.kind !== 'area', crop: p?.crop || { x: .14, y: .14, w: .72, h: .72 }, name: !sub || sub.kind === 'area' ? BEST : sub.label, hint: 'Fokussiere auf die Mitte des Rahmens.', j: null };
 }
 const sig = st => { const o = []; for (let j = 0; j < 16; j++) for (let i = 0; i < 12; i++) o.push(st.g[Math.floor((j + .5) / 16 * st.h) * st.w + Math.floor((i + .5) / 12 * st.w)]); return o; };
-const changed = a => { if (!S.st) return 1; const b = sig(S.st); return a.reduce((s, v, i) => s + Math.abs(v - b[i]), 0) / a.length; };
+const apart = (a, b) => a.reduce((s, v, i) => s + Math.abs(v - b[i]), 0) / a.length, changed = a => S.st ? apart(a, sig(S.st)) : 1;
+// Nach dem Zoomen hängt das Livebild kurz nach. Erst wenn es steht, merke ich mir die Ansicht.
+async function settled() { let a = sig(eyesOn(S.src)); for (let i = 0; i < 8; i++) { await wait(80); const b = sig(eyesOn(S.src)); if (apart(a, b) < .012 && i) return b; a = b; } return a; }
 
 /* ---------- Hinführen und heranzoomen ---------- */
 function lead() { phase('ziel'); S.ease = null; $('tagName').textContent = S.goal.name; hint(S.goal.hint); draw(); }
@@ -195,23 +254,23 @@ async function arrive() {
   if (!S.still) { // Nach dem Zoom dasselbe Motiv wiederfinden, damit ich merke, wenn du wegschwenkst
     const st = S.st = eyesOn(S.src); if (S.hw || !set.zoom) { const k = set.zoom ? z / total() : 1, v = S.view, w = set.zoom ? v.w / k : g.track.box.w, h = set.zoom ? v.h / k : g.track.box.h, m = mid(set.zoom ? v : g.track.box); g.track.box = { x: m.x - w / 2, y: m.y - h / 2, w, h }; if (!g.track.find(st, .3)) g.track = new Tracker(st, { x: m.x - w / 2, y: m.y - h / 2, w, h }); }
   }
-  phase('bereit'); S.ease = null; $('tagName').textContent = g.name; $('tag').hidden = false; hint(g.hint); draw(); ping(); if (S.still) hint('So würde ich es nehmen.');
+  phase('bereit'); S.ease = null; $('tagName').textContent = g.name; $('tag').hidden = false; draw(); ping();
 }
 async function retreat() { S.run++; const my = S.run; phase('suche'); await zoomTo(S.back || home(), 300); if (my === S.run && S.on) scan(); }
 const DIR = [['rechts', 1, 0], ['links', -1, 0], ['unten', 0, 1], ['oben', 0, -1]];
 function draw() { // Rahmen, Strichlinie, Schild und Pfeil an ihre Stelle
   const g = S.goal; if (!g || (S.phase !== 'ziel' && S.phase !== 'bereit')) return; const r = onView(g.track.box);
-  const e = S.ease = S.ease ? Object.fromEntries(Object.keys(r).map(k => [k, S.ease[k] + (r[k] - S.ease[k]) * .5])) : r, W = S.W, H = S.H, c = mid(e), dx = c.x - .5, dy = c.y - .5, far = Math.hypot(dx, dy / Ao());
+  const e = S.ease = S.ease ? Object.fromEntries(Object.keys(r).map(k => [k, S.ease[k] + (r[k] - S.ease[k]) * .5])) : r, W = S.W, H = S.H, c = mid(e), dx = c.x - .5, dy = c.y - .5, far = Math.hypot(dx, dy / (W / H));
   const tag = $('tag'), state = $('tagState'), arrow = a => { state.className = 'arrow'; state.textContent = ''; state.style.setProperty('--a', a + 'rad'); }, ang = Math.atan2(dy * H, dx * W);
   if (S.phase === 'ziel') {
     const f = $('frame'); f.hidden = false; f.style.transform = `translate(${e.x * W}px,${e.y * H}px)`; f.style.width = e.w * W + 'px'; f.style.height = e.h * H + 'px';
     const d = $('dash'); d.setAttribute('x1', W / 2); d.setAttribute('y1', H / 2); d.setAttribute('x2', c.x * W); d.setAttribute('y2', c.y * H); d.style.opacity = far > .05 ? 1 : 0;
-    tag.hidden = false; tag.classList.remove('up'); const tw = tag.offsetWidth, x = limit(c.x * W - tw / 2, 8, W - tw - 8), under = (e.y + e.h) * H + 10; tag.style.transform = `translate(${x}px,${limit(under > H - 92 ? e.y * H - 44 : under, 10, H - 92)}px)`; arrow(ang);
+    const top = S.top + 50, low = S.low - 104; tag.hidden = false; tag.classList.remove('up'); const tw = tag.offsetWidth, x = limit(c.x * W - tw / 2, 8, W - tw - 8), lower = (e.y + e.h) * H + 10; tag.style.transform = `translate(${x}px,${limit(lower > low ? e.y * H - 44 : lower, top, low)}px)`; arrow(ang);
     $('cross').classList.toggle('ok', far < .085);
   } else {
-    const ok = S.centered = far < .17; tag.classList.add('up'); tag.style.transform = `translate(${(W - tag.offsetWidth) / 2}px,14px)`; $('cross').classList.toggle('ok', ok); $('bubShoot').hidden = !ok; $('shutter').classList.toggle('free', ok || !set.strict);
+    const ok = S.centered = far < .17; tag.classList.add('up'); tag.style.transform = `translate(${(W - tag.offsetWidth) / 2}px,${S.top + 12}px)`; $('cross').classList.toggle('ok', ok); $('shutter').classList.toggle('free', ok || !set.strict); $('cam').classList.toggle('spot', ok);
     if (ok) { state.className = 'ready'; state.textContent = 'Bereit'; } else arrow(ang);
-    if (!S.still) { const way = [...DIR].sort((a, b) => b[1] * dx + b[2] * dy - a[1] * dx - a[2] * dy)[0][0]; hint(ok ? g.hint : `Etwas weiter nach ${way}.`); }
+    if (!S.still) { const way = [...DIR].sort((a, b) => b[1] * dx + b[2] * dy - a[1] * dx - a[2] * dy)[0][0]; hint(ok ? g.name === BEST ? g.hint : '' : `Etwas weiter nach ${way}.`); } else hint('');
   }
   return far;
 }
@@ -221,13 +280,15 @@ async function loop(my) {
   let t = now(), n = 0;
   while (S.on && my === gen) {
     const t0 = now(), dt = Math.min(300, t0 - t); t = t0; const fast = S.phase === 'ziel' || S.phase === 'bereit' || S.phase === 'suche';
-    if (!document.hidden && !S.busy && !$('cam').hidden && !S.still) try { step(dt, ++n); } catch (e) { console.warn('Analyse', e); }
+    if (!document.hidden && !S.busy && !$('cam').hidden && !S.still && !covered()) try { S.mode === 'video' ? watch(++n) : step(dt, ++n); } catch (e) { console.warn('Analyse', e); }
     await wait(Math.max(12, (fast ? 40 : 110) - (now() - t0)));
   }
 }
+function watch(n) { if (n % 8 === 0) tint(S.st = eyesOn(S.src)); } // im Videomodus nur auf lesbare Knöpfe achten
 function step(dt, n) {
-  if (S.phase === 'zoom') return; eyes.grab(S.src, S.sw, S.sh); const st = eyes.stats(S.prev, dt); S.prev = S.st = st; S.steady = (S.steady ?? 1) * .6 + st.steady * .4; S.sharp = Math.max(st.sharp, S.sharp * .995); if (n % 2) aura(eyes.small, eyes.small.width, eyes.small.height, .3); else if (n % 8 === 0) tint(st);
-  if (S.phase === 'still' && auge.ready && !S.intro && n % 2) peek();
+  if (S.phase === 'zoom') return; eyes.grab(S.src, S.sw, S.sh); const st = eyes.stats(S.prev, dt); S.prev = S.st = st; S.steady = (S.steady ?? 1) * .6 + st.steady * .4; S.sharp = Math.max(st.sharp, S.sharp * .995); if (n % 8 === 0) tint(st);
+  if (S.focus && now() - S.focus.t > 900 && changed(S.focus.sig) > .11) endFocus(); // andere Szene, wieder automatisch
+  if (S.phase === 'still' && auge.ready && n % 2) peek();
   const g = S.goal; if (!g || (S.phase !== 'ziel' && S.phase !== 'bereit')) return;
   if (!g.j && auge.ready && S.phase === 'ziel') return scan(); // die Bild-KI ist inzwischen da und kann es besser
   if (!g.track.step(st)) { hint('Verloren. Ich suche neu.', 900); return S.phase === 'bereit' ? retreat() : scan(); }
@@ -236,93 +297,146 @@ function step(dt, n) {
   if (S.phase === 'ziel') { S.hold = far < .085 ? S.hold + dt : 0; if (S.hold > 130) arrive(); return; }
   if (far > .5) return retreat();
   if (n % 6 === 0) S.faces = eyes.detectFaces() || S.faces;
-  const calm = S.centered && S.steady > .5 && st.sharp > S.sharp * .5 && !S.faces.some(f => f.blink > .55) && !$('sheet').open;
+  const calm = S.centered && S.steady > .5 && st.sharp > S.sharp * .5 && !S.faces.some(f => f.blink > .55);
   S.arm = set.auto && calm && (g.j || auge.failed) ? S.arm + dt : 0; if (S.arm > 650) { S.arm = 0; capture(true); }
 }
 
-/* ---------- Auslösen ---------- */
+/* ---------- Foto ---------- */
 let FC = null;
+async function countdown() { // false, wenn abgebrochen
+  const my = S.run, c = $('count'); S.counting = true; $('cam').classList.add('counting');
+  try { for (let i = set.timer; i > 0; i--) { c.textContent = i; c.hidden = false; c.classList.remove('go'); void c.offsetWidth; c.classList.add('go'); tone(i < 4 ? 1400 : 1000, 60, .12); await wait(1000); if (my !== S.run || !S.on || !S.counting) return false; } return true; } finally { c.hidden = true; S.counting = false; $('cam').classList.remove('counting'); }
+}
 async function press() {
-  if (S.busy || !S.on) return; const sh = $('shutter');
+  if (S.busy || !S.on) return; const sh = $('shutter'); if (S.counting) { S.counting = false; return hint('Abgebrochen', 900); } if (S.mode === 'video') return record();
   if (S.phase !== 'bereit') { // Ohne gefundenes Motiv: das ganze Sucherbild, mit „Nur gute Motive“ erst nachsehen
     S.run++; const my = S.run; if (S.phase !== 'still') phase('still');
     if (set.strict && !auge.ready && !auge.failed) { models(); return hint(`Die Bild-KI lädt noch, ${progress()} %`, 1500); }
     const a = fits(S.ahead) ? S.ahead : set.strict && auge.ready ? S.ahead = glance() : null; if (set.strict) while (a && !a.hunt.n && !a.hunt.done) await wait(12); if (my !== S.run) return;
     const r = a?.hunt.best(), j = r?.full?.j; if (set.strict && r && !r.ok) { sh.classList.remove('no'); void sh.offsetWidth; sh.classList.add('no'); return hint(`${why(j || r.j)} Kein Foto.`, 2600); } S.judge = j;
   } else if (set.strict && !S.centered && !S.still) return hint('Erst wieder in die Mitte schwenken.', 1200);
-  if (set.timer && !S.still) { const my = S.run, c = $('count'); for (let i = set.timer; i > 0; i--) { c.textContent = i; c.hidden = false; await wait(1000); if (my !== S.run || !S.on) { c.hidden = true; return; } } c.hidden = true; }
+  if (set.timer && !S.still && !await countdown()) return;
   capture(false);
 }
-async function photo() { // Foto in voller Auflösung, sonst das beste Bild aus einer kurzen Serie
-  const shrink = (src, w, h) => { const k = Math.min(1, 4096 / Math.max(w, h)); FC.width = Math.round(w * k); FC.height = Math.round(h * k); FC.getContext('2d').drawImage(src, 0, 0, FC.width, FC.height); };
-  FC ??= document.createElement('canvas'); const flash = set.flash && !S.still;
+const dark = () => (S.st || eyesOn(S.src)).mean < .13, flashing = () => set.flash === 'on' || (set.flash === 'auto' && dark());
+// Bild übernehmen. Wird das Handy quer gehalten, während der Bildschirm hochkant gesperrt ist, drehe ich das Foto richtig.
+const quarter = () => S.still ? 0 : S.front ? -S.turn : S.turn;
+function keep(src, w, h) {
+  const k = Math.min(1, 4096 / Math.max(w, h)), W = Math.round(w * k), H = Math.round(h * k), q = quarter(), x = FC.getContext('2d'); S.shotTurn = q; FC.width = q ? H : W; FC.height = q ? W : H;
+  x.setTransform(1, 0, 0, 1, 0, 0); if (q > 0) { x.translate(H, 0); x.rotate(Math.PI / 2); } else if (q < 0) { x.translate(0, W); x.rotate(-Math.PI / 2); } x.drawImage(src, 0, 0, W, H);
+}
+const turned = (v, q) => q > 0 ? { x: 1 - v.y - v.h, y: v.x, w: v.h, h: v.w } : q < 0 ? { x: v.y, y: 1 - v.x - v.w, w: v.h, h: v.w } : { ...v };
+async function photo(quick) { // Foto in voller Auflösung, sonst das beste Bild aus einer kurzen Serie
+  FC ??= document.createElement('canvas'); if (quick) return keep(S.src, S.sw, S.sh); const flash = !S.still && flashing();
   if (flash && S.front) { $('blink').classList.add('light'); await wait(260); }
   try {
     if (SHARP && !S.noPhoto && S.track) try {
       const ic = new ImageCapture(S.track), cap = await Promise.race([ic.getPhotoCapabilities().catch(() => null), wait(600)]), o = { imageWidth: Math.min(4032, cap?.imageWidth?.max || 4032), imageHeight: Math.min(3024, cap?.imageHeight?.max || 3024) }, late = ms => wait(ms).then(() => { throw new Error('zu langsam'); });
       const blob = await Promise.race([ic.takePhoto({ ...o, fillLightMode: flash && !S.front ? 'flash' : 'off' }).catch(() => ic.takePhoto()), late(4500)]), u = URL.createObjectURL(blob), i = new Image(); i.src = u;
-      try { await i.decode(); if (Math.abs(i.naturalWidth / i.naturalHeight / As() - 1) > .03) throw new Error('anderes Format'); shrink(i, i.naturalWidth, i.naturalHeight); } finally { URL.revokeObjectURL(u); } return;
+      try { await i.decode(); if (Math.abs(i.naturalWidth / i.naturalHeight / As() - 1) > .03) throw new Error('anderes Format'); keep(i, i.naturalWidth, i.naturalHeight); } finally { URL.revokeObjectURL(u); } return;
     } catch (e) { console.warn('Foto, nehme das Livebild', e); S.noPhoto = true; }
-    if (flash && S.torch && !S.front) { S.lamp = true; await S.track.applyConstraints({ ...S.base, advanced: [{ torch: true, ...(S.hw ? { zoom: S.z } : {}) }] }).catch(() => { }); await wait(420); }
-    let best = -1, prev = null; for (let i = 0; i < (S.still ? 1 : 3); i++) { if (i) await wait(60); eyes.grab(S.src, S.sw, S.sh); const st = eyes.stats(prev); prev = st; let q = st.sharp; if (S.faces.length) { const f = eyes.detectFaces() || []; if (f.length) q *= 1.6 - Math.max(...f.map(v => v.blink)); } if (q > best) { best = q; shrink(S.src, S.sw, S.sh); } }
-    if (S.lamp) { S.lamp = false; S.track?.applyConstraints({ ...S.base, advanced: [{ torch: false, ...(S.hw ? { zoom: S.z } : {}) }] }).catch(() => { }); }
+    if (flash && S.torch && !S.front) { await torch(true); await wait(420); }
+    let best = -1, prev = null; for (let i = 0; i < (S.still ? 1 : 3); i++) { if (i) await wait(60); eyes.grab(S.src, S.sw, S.sh); const st = eyes.stats(prev); prev = st; let q = st.sharp; if (S.faces.length) { const f = eyes.detectFaces() || []; if (f.length) q *= 1.6 - Math.max(...f.map(v => v.blink)); } if (q > best) { best = q; keep(S.src, S.sw, S.sh); } }
+    if (S.lamp) torch(false);
   } finally { $('blink').classList.remove('light'); }
 }
-// Welcher Look passt? Nach Rubrik des Motivs und Licht
+function torch(on) { S.lamp = on; return S.track?.applyConstraints({ ...S.base, advanced: [{ torch: on, ...(S.hw ? { zoom: S.z } : {}) }] }).catch(() => { }); }
+// Welcher Stil passt? Nach Rubrik des Motivs und Licht
 const tip = (j, st) => { const r = j?.word.r, blue = st && bluish(st); return st && st.mean < .17 ? 'nacht' : r === 4 ? 'pfirsich' : r === 6 ? 'honig' : r === 7 ? 'ahorn' : r === 3 ? 'daemmer' : r <= 1 ? blue ? 'kueste' : 'daemmer' : r === 2 ? 'linde' : 'honig'; };
 function bluish(st) { let b = 0, n = 0; for (let i = 0; i < st.rgba.length; i += 400) { if (st.rgba[i + 2] > st.rgba[i] * 1.12) b++; n++; } return b / n > .4; }
 // Dunkle Ausschnitte etwas heben, Nacht bleibt Nacht
 const light = m => { const v = m < .17 ? .08 : limit(Math.log2(.45 / m) * .34, -.12, .3); return Math.abs(v) < .05 ? 0 : Math.round(v * 100) / 100; };
-async function capture(auto) {
+const newId = t => t + '-' + Math.random().toString(36).slice(2, 6);
+async function capture(auto, quick = false) {
   if (S.busy || !S.on) return; S.busy = true; const g = S.goal, j = g?.j || S.judge, ready = S.phase === 'bereit'; S.judge = null; $('shutter').classList.add('busy'); click();
   try {
-    const shot = photo(), b = $('blink'); b.classList.remove('go'); void b.offsetWidth; b.classList.add('go'); hint('Hab’s.', 1100); await shot;
-    const blob = await toBlob(FC, .93), v = S.view, film = tip(j, S.st || eyesOn(S.src)), id = Date.now(); eyes.grab(snapshot(320), 3, 4); const mean = eyes.stats(null).mean; S.shotBox = S.still ? null : { ...v }; if (j?.f) S.taken = [...S.taken.slice(-11), j.f];
-    const s = { id: id + '-' + Math.random().toString(36).slice(2, 6), ts: id, blob, w: FC.width, h: FC.height, crop: clampCrop({ ...v }), rot: 0, flip: S.front && set.mirror, label: ready && g ? g.name === BEST ? 'Foto' : g.name.replace(/^(Der|Die|Das) /, '') : j && j.dull < .5 ? j.word.n : 'Foto', auto, score: Math.round(100 * (j?.score || .5)), tip: film, look: { ...LOOK0, seed: 1 + Math.floor(Math.random() * 90), date: set.date, ...(set.look ? { film, frame: 'buetten', exp: light(mean) } : {}) } };
-    S.busy = false; $('shutter').classList.remove('busy'); const edit = S.still || (set.edit && !auto); await hooks.shot(s, FC, edit); if (edit) return;
+    const exp = S.still || quick ? 0 : Math.round(ev() / 1.6 * 100) / 100, shot = photo(quick), b = $('blink'); b.classList.remove('go'); void b.offsetWidth; b.classList.add('go'); await shot;
+    const blob = await toBlob(FC, .93), v = S.view, film = tip(j, S.st || eyesOn(S.src)), id = Date.now(), own = set.style !== 'auto' && !quick; eyes.grab(snapshot(320), 3, 4); const mean = eyes.stats(null).mean; S.shotBox = S.still ? null : { ...v }; if (j?.f) S.taken = [...S.taken.slice(-11), j.f];
+    const s = { id: newId(id), ts: id, blob, w: FC.width, h: FC.height, crop: clampCrop(turned(v, S.shotTurn)), rot: 0, flip: S.front && set.mirror, label: ready && g ? g.name === BEST ? 'Foto' : g.name.replace(/^(Der|Die|Das) /, '') : j && j.dull < .5 ? j.word.n : 'Foto', auto, score: Math.round(100 * (j?.score || .5)), tip: film, look: { ...LOOK0, seed: 1 + Math.floor(Math.random() * 90), date: set.date, film: quick ? 'natur' : own ? set.style : film, exp: limit(exp + (own || quick ? 0 : light(mean)), -1.25, 1.25) } };
+    S.busy = false; $('shutter').classList.remove('busy'); const edit = S.still || (set.edit && !auto && !quick); await hooks.shot(s, FC, edit); if (edit) return;
   } catch (e) { console.warn('Aufnahme', e); hint('Das ging schief. Versuch es noch mal.', 2000); }
-  S.busy = false; $('shutter').classList.remove('busy'); if (!S.on) return;
-  S.run++; phase(set.auto || set.find ? 'suche' : 'still'); hint('Hab’s.', 900); const my = S.run; await zoomTo(home(), 300); S.shotSig = sig(eyesOn(S.src)); if (my === S.run && S.on && (set.auto || set.find)) scan();
+  S.busy = false; $('shutter').classList.remove('busy'); if (!S.on || quick || S.mode === 'video') return;
+  const on = set.auto || set.find; if (!ready && !on) return; // eigener Ausschnitt bleibt stehen, wie man es von der Kamera kennt
+  S.run++; phase(on ? 'suche' : 'still'); const my = S.run; await zoomTo(home(), 300); if (on) S.shotSig = await settled(); if (my === S.run && S.on && on) scan();
 }
 
-/* ---------- Töne und Wasserwaage ---------- */
+/* ---------- Video ---------- */
+let clockT = 0, awake = null;
+async function record() {
+  if (S.rec) return finish(); if (!video.can()) return hint('Dieser Browser kann keine Videos aufnehmen.', 2400); if (set.timer && !await countdown()) return; if (!S.stream) return;
+  try { S.poster = snapshot(720); S.rec = video.begin(S.stream, S.sw, S.sh, S.fps); } catch (e) { console.warn('Video', e); S.rec = null; return hint('Die Aufnahme ließ sich nicht starten.', 2400); }
+  tone(1100, 90, .2); $('cam').dataset.rec = 'on'; navigator.wakeLock?.request('screen').then(w => { awake = w; if (!S.rec) w.release(); }).catch(() => { }); const show = () => { $('clock').textContent = video.clock(S.rec?.ms() || 0); }; show(); clockT = setInterval(show, 250);
+}
+async function finish() {
+  const r = S.rec; if (!r) return; S.rec = null; clearInterval(clockT); delete $('cam').dataset.rec; $('clock').textContent = '00:00:00'; awake?.release?.(); awake = null; const w = S.sw, h = S.sh, p = S.poster, front = S.front, ts = Date.now(); tone(800, 110, .2);
+  S.busy = true; try {
+    const { blob, ms } = await r.stop(); if (!blob.size) return hint('Die Aufnahme ist leer geblieben.', 2400);
+    await hooks.shot({ id: newId(ts), ts, kind: 'video', blob, mime: blob.type, dur: ms, w, h, front, crop: { x: 0, y: 0, w: 1, h: 1 }, rot: 0, flip: false, label: 'Video', look: { ...LOOK0 } }, p, false);
+  } finally { S.busy = false; }
+}
+function pause() { if (!S.rec) return; S.rec.pause(); $('cam').dataset.rec = S.rec.paused ? 'pause' : 'on'; put($('pause'), S.rec.paused ? 'film' : 'pause'); $('pause').setAttribute('aria-label', S.rec.paused ? 'Weiter aufnehmen' : 'Aufnahme anhalten'); }
+export function mode(m) { if (m === S.mode && !S.still || S.rec || S.busy || !(m === 'foto' || video.can())) return; manual(); ghost(); endFocus(); S.mode = m; pref.set('mode', m); hooks.changed?.(); start(); }
+
+/* ---------- Töne, Lage des Handys, Wasserwaage ---------- */
 let ac = null; const tone = (f, ms, v) => { if (!set.sound || !ac) return; const o = ac.createOscillator(), g = ac.createGain(), t = ac.currentTime; o.frequency.value = f; g.gain.setValueAtTime(v, t); g.gain.exponentialRampToValueAtTime(.0001, t + ms / 1000); o.connect(g).connect(ac.destination); o.start(t); o.stop(t + ms / 1000); };
 const click = () => { tone(1900, 40, .25); setTimeout(() => tone(900, 50, .2), 55); }, ping = () => tone(1320, 220, .16);
-let levelOn = false;
-async function level() { // braucht auf dem iPhone eine Erlaubnis, die nur nach einem Tippen gefragt werden darf
-  if (levelOn || !set.level || typeof DeviceMotionEvent === 'undefined') return; levelOn = true;
-  try { if (DeviceMotionEvent.requestPermission && await DeviceMotionEvent.requestPermission() !== 'granted') { setting('level', false); levelOn = false; return; } } catch { levelOn = false; return; }
-  let a = 0; addEventListener('devicemotion', e => {
-    const g = e.accelerationIncludingGravity, L = $('level'); if (!g || g.x == null || $('cam').hidden) return; const k = Math.round(limit(g.x * 7, -50, 50) / 4) * 4; if (k !== S.tilt && now() - (S.tiltAt || 0) > 70) { S.tilt = k; S.tiltAt = now(); document.documentElement.style.setProperty('--tilt', k + 'deg'); } const s = g.y < 0 ? 1 : -1, flat = Math.hypot(g.x, g.y) < 3.2; L.hidden = !set.level || flat; if (L.hidden) return;
-    let r = Math.atan2(g.x * s, -g.y * s) * 180 / Math.PI; r = ((r + 45) % 90 + 90) % 90 - 45; a += (r - a) * .25; const even = Math.abs(a) < 1; L.classList.toggle('even', even); L.style.setProperty('--r', (even ? 0 : -a) + 'deg');
+let sensing = false, sign = -1;
+export async function level() { // braucht auf dem iPhone eine Erlaubnis, die nur nach einem Tippen gefragt werden darf
+  if (sensing || !set.level || typeof DeviceMotionEvent === 'undefined') return; sensing = true;
+  try { if (DeviceMotionEvent.requestPermission && await DeviceMotionEvent.requestPermission() !== 'granted') { setting('level', false); sensing = false; return; } } catch { sensing = false; return; }
+  let a = 0, since = 0, want = 0; addEventListener('devicemotion', e => {
+    const g = e.accelerationIncludingGravity, L = $('level'); if (!g || g.x == null || $('cam').hidden) return;
+    if (Math.abs(g.y) > 7) sign = Math.sign(g.y); // iPhone und Android zählen andersherum. Hochkant zeigt, welches es ist.
+    // Quer gehalten, Bildschirm aber hochkant gesperrt: Symbole und Foto drehen mit
+    const ux = g.x * sign, uy = g.y * sign, flat = Math.hypot(g.x, g.y) < 3.2, locked = !(screen.orientation?.angle ?? window.orientation ?? 0), q = !locked ? 0 : flat ? want : Math.abs(ux) > 6.5 && Math.abs(uy) < 5.5 ? Math.sign(ux) : Math.abs(uy) > 6 ? 0 : want;
+    if (q !== want) { want = q; since = now(); } if (want !== S.turn && now() - since > 220) { S.turn = want; document.documentElement.style.setProperty('--turn', want * 90 + 'deg'); }
+    L.hidden = !set.level || flat || !S.on || S.still; if (L.hidden) return;
+    const s = g.y < 0 ? 1 : -1; let r = Math.atan2(g.x * s, -g.y * s) * 180 / Math.PI; r = ((r + 45) % 90 + 90) % 90 - 45; a += (r - a) * .25; const even = Math.abs(a) < 1; L.classList.toggle('even', even); L.classList.toggle('far', Math.abs(a) > 16); L.style.setProperty('--r', (even ? 0 : -a) + 'deg'); L.style.setProperty('--q', S.turn * 90 + 'deg');
   });
 }
 function applySettings(k) {
-  $('raster').hidden = !set.grid; if (!set.level) $('level').hidden = true; $('flash').setAttribute('aria-pressed', set.flash); open();
-  if (k === 'level' && set.level) level(); if (k === 'sound' && set.sound) { ac ??= new (window.AudioContext || window.webkitAudioContext)(); ac.resume?.(); ping(); }
-  if ((k === 'auto' || k === 'find') && set[k]) S.pending = true;
+  $('raster').hidden = !set.grid; if (!set.level) $('level').hidden = true; const lit = S.mode === 'video' ? S.lamp : set.flash !== 'off'; put($('flash'), S.mode === 'video' ? 'torch' : { on: 'flash', off: 'flashOff', auto: 'flashAuto' }[set.flash]); $('flash').classList.toggle('lit', S.mode === 'video' ? lit : set.flash === 'on'); $('flash').setAttribute('aria-label', S.mode === 'video' ? 'Licht' : 'Blitz'); open(); hooks.changed?.();
+  if (k === 'level' && set.level) level(); if (k === 'sound' && set.sound) { ac ??= new (window.AudioContext || window.webkitAudioContext)(); ac.resume?.(); ping(); } if (k === 'style' || k === 'ev') develop();
+  if ((k === 'auto' || k === 'find') && set[k]) S.pending = true; if (k === 'auto' && !set.auto) S.taken = [];
+  if (['res', 'fps', 'mic'].includes(k) && S.mode === 'video' && S.on && !S.rec) start();
 }
-// Nach dem Schließen der Einstellungen gleich loslegen, wenn das eingeschaltet wurde
-export function resume() { if (S.pending && S.on && !S.still && S.phase === 'still' && !S.intro) scan(); S.pending = false; }
-export function flip() { S.front = !S.front; start(); }
-export function ratio(r) { S.ratio = r; pref.set('ratio', r); showRatio(); if (S.src && S.on) { manual(); S.view = fullView(); layout(); setView(fullView()); if (S.hw) S.z = S.track.getSettings?.().zoom ?? S.z; zoomUi(); if (S.still) scan(); } else layout(); }
-function showRatio() { const b = $('ratio'); b.querySelector('span').textContent = S.ratio; b.style.setProperty('--w', Math.round(18 * Math.min(1, Ao())) + 'px'); b.style.setProperty('--h', Math.round(18 / Math.max(1, Ao())) + 'px'); }
+// Nach dem Schließen von Menü oder Einstellungen gleich loslegen, wenn das eingeschaltet wurde
+export function resume() { if (S.pending && S.on && !S.still && S.mode === 'foto' && S.phase === 'still') scan(); S.pending = false; }
+export function flip() { if (S.rec || S.busy) return; manual(); S.front = !S.front; start(); }
+export function flash() { // Kopfleiste: weiterschalten, im Videomodus Licht an und aus
+  if (S.mode === 'video') { if (!S.torch) return hint('Dieses Gerät gibt das Licht hier nicht frei.', 2000); torch(!S.lamp); return applySettings(); }
+  const v = { auto: 'on', on: 'off', off: 'auto' }[set.flash]; setting('flash', v); hint(`Blitz: ${{ auto: 'Automatisch', on: 'Ein', off: 'Aus' }[v]}`, 1100); blind();
+}
+export function blind() { if (set.flash === 'on' && !S.front && !S.torch && !SHARP && S.on && !S.still) hint('Dieses Gerät gibt den Blitz hier nicht frei.', 2200); }
+export function ratio(r) { if (r === S.ratio) return; ghost(); S.ratio = r; pref.set('ratio', r); hooks.changed?.(); if (S.src && S.on) { manual(); layout(); S.view = fullView(); setView(S.view); zoomUi(); setTimeout(() => $('ghost').classList.remove('on'), 120); if (S.still) scan(); } else layout(); }
+export const frame = w => S.on && S.src ? snapshot(w) : null;
 
 /* ---------- Bedienung ---------- */
 function gestures() {
-  const st = $('stage'), P = new Map(); let from = null, pinch = 0, z0 = 1, last = 0;
+  const st = $('stage'), P = new Map(); let from = null, axis = '', pinch = 0, z0 = 1, drag0 = 0;
   const at = e => { const r = st.getBoundingClientRect(); return { x: e.clientX - r.left, y: e.clientY - r.top }; };
-  st.addEventListener('pointerdown', e => { if (e.target.closest('button') || S.intro || !S.on) return; try { st.setPointerCapture(e.pointerId); } catch { } P.set(e.pointerId, at(e)); if (P.size === 1) from = { ...at(e), t: now() }; else if (P.size === 2) { const [a, b] = [...P.values()]; pinch = Math.hypot(a.x - b.x, a.y - b.y); z0 = total(); from = null; manual(); } });
-  st.addEventListener('pointermove', e => { if (!P.has(e.pointerId)) return; P.set(e.pointerId, at(e)); if (P.size === 2 && pinch && now() - last > 45) { last = now(); const [a, b] = [...P.values()]; zoomTo(limit(z0 * Math.hypot(a.x - b.x, a.y - b.y) / pinch, S.hw ? S.zmin : 1, S.hw ? S.zmax : 6), 0); } });
-  const end = e => { const p = P.get(e.pointerId); P.delete(e.pointerId); if (P.size < 2) pinch = 0; if (!from || !p || e.type === 'pointercancel') { from = null; return; } const tapped = Math.hypot(p.x - from.x, p.y - from.y) < 12 && now() - from.t < 500; from = null; if (tapped && !S.busy) { const x = p.x / S.W; scan({ x: S.front ? 1 - x : x, y: p.y / S.H }); } };
+  st.addEventListener('pointerdown', e => { if (e.target.closest('button') || e.target.closest('#zoom') || !S.on) return; if (hooks.tray?.()) { hooks.tray(false); return; } try { st.setPointerCapture(e.pointerId); } catch { } P.set(e.pointerId, at(e)); axis = ''; if (P.size === 1) { from = { ...at(e), t: now() }; drag0 = S.focus?.drag || 0; } else if (P.size === 2) { const [a, b] = [...P.values()]; pinch = Math.hypot(a.x - b.x, a.y - b.y); z0 = total(); from = null; if (S.phase !== 'still') manual(); } });
+  st.addEventListener('pointermove', e => {
+    if (!P.has(e.pointerId)) return; const p = at(e); P.set(e.pointerId, p); if (P.size === 2 && pinch) { const [a, b] = [...P.values()]; if (S.hw || S.mode === 'foto') { if (!S.dial) showDial(true); slide(z0 * Math.hypot(a.x - b.x, a.y - b.y) / pinch); } return; }
+    if (!from) return; const dx = p.x - from.x, dy = p.y - from.y; if (!axis && Math.hypot(dx, dy) > 12) axis = Math.abs(dx) > Math.abs(dy) ? 'quer' : S.focus ? 'licht' : 'hoch'; if (axis === 'licht' && S.focus) dragFocus(drag0 - dy / 85);
+  });
+  const end = e => {
+    const p = P.get(e.pointerId); P.delete(e.pointerId); if (P.size < 2 && pinch) { pinch = 0; showDial(false); } if (!from || !p || e.type === 'pointercancel') { from = null; return; } const f = from, dx = p.x - f.x, dy = p.y - f.y; from = null;
+    if (axis === 'quer') { if (Math.abs(dx) > 48 && !S.still) mode(dx > 0 ? 'video' : 'foto'); return; } if (axis === 'hoch') { if (dy < -40 && !S.still) hooks.tray(true); return; } if (axis || now() - f.t > 600 || S.busy) return;
+    const x = p.x / S.W, y = p.y / S.H; if (S.still || S.phase === 'ziel' || S.phase === 'suche') scan({ x: S.front ? 1 - x : x, y }); else if (S.mode === 'foto') focusAt(x, y);
+  };
   st.addEventListener('pointerup', end); st.addEventListener('pointercancel', end);
+  // Zoomknöpfe: tippen springt, ziehen öffnet das Zoomrad
+  const Z = $('zoom'); let zx = null, zz = 1, moved = false, holdT = 0, hit = null;
+  Z.addEventListener('pointerdown', e => { zx = e.clientX; zz = total(); moved = false; hit = e.target.closest('button'); try { Z.setPointerCapture(e.pointerId); } catch { } holdT = setTimeout(() => { moved = true; if (S.phase !== 'still') manual(); showDial(true); }, 380); });
+  Z.addEventListener('pointermove', e => { if (zx == null) return; const d = e.clientX - zx; if (!moved && Math.abs(d) < 9) return; if (!moved) { moved = true; clearTimeout(holdT); if (S.phase !== 'still') manual(); showDial(true); } slide(zz * 2 ** (-d / 95)); });
+  const off = e => { clearTimeout(holdT); if (zx == null) return; zx = null; if (moved) return showDial(false); if (e.type === 'pointerup' && hit) { const v = steps()[[...Z.children].indexOf(hit)]; if (v) { if (S.phase !== 'still') manual(); zoomTo(v, 380); } } };
+  Z.addEventListener('pointerup', off); Z.addEventListener('pointercancel', off); Z.addEventListener('click', e => { if (e.detail === 0) { const v = steps()[[...Z.children].indexOf(e.target.closest('button'))]; if (v) zoomTo(v, 380); } }); // Tastatur
 }
 export function init(h) {
-  hooks = h; if (!LIVE.includes(S.ratio)) S.ratio = '3:4'; showRatio(); gestures(); new ResizeObserver(layout).observe(document.querySelector('.room')); applySettings();
-  S.intro = !pref.get('intro', false); $('intro').hidden = !S.intro;
-  $('letsgo').onclick = () => { S.intro = false; pref.set('intro', true); $('intro').hidden = true; level(); phase(S.phase); if ((set.find || set.auto) && S.on) scan(); };
-  $('scan').onclick = () => { level(); if (S.phase === 'still') { if (!auge.ready) models(); scan(); } else if (S.phase === 'bereit') { if (S.still) scan(); else { if (S.goal?.j) S.skip = [...S.skip, S.goal.j.f]; S.back = home(); retreat(); } } else { manual(); if (!S.still && Math.abs(total() - home()) > .05 && S.phase === 'still' && S.back) zoomTo(S.back, 300); } };
-  $('shutter').onclick = press; $('ncRetry').onclick = () => start();
-  $('flash').onclick = () => { if (!set.flash && !S.still && !S.front && !S.torch && !SHARP) return hint('Dieses Gerät gibt den Blitz hier nicht frei.', 2000); setting('flash', !set.flash); hint(set.flash ? 'Blitz an.' : 'Blitz aus.', 900); };
-  document.addEventListener('visibilitychange', () => { if (document.hidden || !S.on || S.still) return; if (S.track?.readyState === 'ended') start(); else $('video').play().catch(() => { }); });
+  hooks = h; if (!LIVE.some(([v]) => v === S.ratio)) S.ratio = '3:4'; gestures(); new ResizeObserver(layout).observe($('cam')); applySettings();
+  $('scan').onclick = () => { level(); if (S.phase === 'still') { if (!auge.ready) models(); const f = S.focus; scan(f && now() - f.t < 8000 ? { x: S.front ? 1 - f.x : f.x, y: f.y } : null); } else if (S.phase === 'bereit') { if (S.still) scan(); else { if (S.goal?.j) S.skip = [...S.skip, S.goal.j.f]; S.back = home(); retreat(); } } else { manual(); if (!S.still && Math.abs(total() - home()) > .05 && S.phase === 'still' && S.back) zoomTo(S.back, 300); } };
+  $('shutter').onclick = () => { level(); press(); }; $('snap').onclick = () => S.rec && capture(false, true); $('pause').onclick = pause; $('ncRetry').onclick = () => start();
+  $('video').addEventListener('resize', () => { const v = $('video'); if (!S.on || S.still || !v.videoWidth || (v.videoWidth === S.sw && v.videoHeight === S.sh)) return; S.sw = v.videoWidth; S.sh = v.videoHeight; if (S.phase !== 'still') manual(); S.prev = null; S.st = null; layout(); S.view = fullView(); setView(S.view); zoomUi(); }); // Handy gedreht
+  document.addEventListener('visibilitychange', () => { if (document.hidden) { if (S.rec) finish(); return; } if (!S.on || S.still) return; if (S.track?.readyState === 'ended') start(); else $('video').play().catch(() => { }); });
 }

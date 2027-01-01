@@ -1,7 +1,7 @@
-// Looks, Regler, Effekte und Rahmen. Entwickelt wird auf der Grafikkarte (WebGL 2).
+// Stile, Regler, Effekte und Rahmen. Entwickelt wird auf der Grafikkarte (WebGL 2).
 const F = (id, name, iso, note, o) => ({ id, name, iso, note, con: 0, fade: 0, sat: 1, warm: 0, tint: 0, sh: [0, 0, 0], hi: [0, 0, 0], bw: 0, grain: 0, hal: 0, vig: 0, dust: 0, ...o });
 export const FILMS = [
-  F('natur', 'Natur', '', 'Wie gesehen', {}),
+  F('natur', 'Standard', '', 'Wie gesehen', {}),
   F('kueste', 'Küste', 200, 'Klare Luft, tiefes Blau', { con: .12, sat: 1.1, warm: -.05, sh: [-.03, .0, .05], hi: [.03, .02, -.02], grain: .14, hal: .1 }),
   F('hafen', 'Hafen', 200, 'Gedämpft, Petrol in den Schatten', { con: .05, sat: .84, warm: -.06, tint: -.02, sh: [-.03, .02, .035], hi: [.03, .015, -.01], fade: .14, grain: .16, vig: .1 }),
   F('daemmer', 'Dämmerung', 400, 'Warmes Orange, kühler Himmel', { con: .07, sat: 1.04, warm: .03, tint: .02, sh: [.022, .006, -.006], hi: [-.008, .0, .024], fade: .13, grain: .1, vig: .08 }),
@@ -17,7 +17,7 @@ export const FILMS = [
 export const film = id => FILMS.find(f => f.id === id) || FILMS[0];
 export const LOOK0 = { film: 'natur', str: 1, exp: 0, con: 0, hi: 0, lo: 0, warm: 0, tint: 0, sat: 0, grain: 0, leak: 0, dust: 0, hal: 0, vig: 0, fade: 0, frame: 'keiner', text: '', date: false, seed: 1 };
 export const SLIDERS = {
-  anpassen: [['str', 'Look-Stärke', 0, 1], ['exp', 'Belichtung', -1, 1], ['con', 'Kontrast', -1, 1], ['hi', 'Lichter', -1, 1], ['lo', 'Schatten', -1, 1], ['warm', 'Wärme', -1, 1], ['tint', 'Tönung', -1, 1], ['sat', 'Sättigung', -1, 1], ['fade', 'Verblassen', 0, 1]],
+  anpassen: [['exp', 'Belichtung', -1, 1], ['con', 'Kontrast', -1, 1], ['hi', 'Lichter', -1, 1], ['lo', 'Schatten', -1, 1], ['warm', 'Wärme', -1, 1], ['tint', 'Tönung', -1, 1], ['sat', 'Sättigung', -1, 1], ['fade', 'Verblassen', 0, 1]],
   effekte: [['grain', 'Korn', 0, 1], ['leak', 'Lichtleck', 0, 1], ['hal', 'Glühen', 0, 1], ['dust', 'Staub', 0, 1], ['vig', 'Vignette', 0, 1]],
 };
 // Jeder Look steckt schon in den Reglern: Ein Regler zeigt Look plus eigene Änderung, gespeichert wird nur die Änderung.
@@ -105,6 +105,17 @@ export class Lab {
     gl.uniform3f(u.sh, ...f.sh.map(v => v * s)); gl.uniform3f(u.hi, ...f.hi.map(v => v * s));
     gl.drawArrays(gl.TRIANGLES, 0, 3); return this.cv;
   }
+}
+
+// Ein gemeinsames Labor für Vorschaubilder, Fotoansicht und Bearbeiten
+let lab = null; export const shared = () => lab ??= new Lab();
+
+export const load = blob => new Promise((ok, no) => { const u = URL.createObjectURL(blob), i = new Image(); i.onload = () => { ok(i); setTimeout(() => URL.revokeObjectURL(u), 4000); }; i.onerror = () => { URL.revokeObjectURL(u); no(new Error('Bild')); }; i.src = u; });
+export const shrink = (img, max) => { const w = img.naturalWidth || img.width, h = img.naturalHeight || img.height, k = Math.min(1, max / Math.max(w, h)), c = document.createElement('canvas'); c.width = Math.round(w * k); c.height = Math.round(h * k); c.getContext('2d').drawImage(img, 0, 0, c.width, c.height); return c; };
+// Kleines Bild für die Mediathek, mit Stil, Belichtung und Rahmen. Ohne WebGL eben ohne.
+export async function thumbOf(s, src) {
+  let c; try { const l = shared(); l.source(shrink(src, 1100)); c = mount(l.render(s, 480), s); } catch (e) { console.warn('Vorschau', e); const w = s.crop.w * src.width, h = s.crop.h * src.height, k = Math.min(1, 480 / Math.max(w, h)); c = document.createElement('canvas'); c.width = Math.round(w * k); c.height = Math.round(h * k); c.getContext('2d').drawImage(src, s.crop.x * src.width, s.crop.y * src.height, w, h, 0, 0, c.width, c.height); }
+  return { blob: await toBlob(c, .86), canvas: c };
 }
 
 // Rahmen um das entwickelte Bild. Alles relativ zur kurzen Kante, damit Vorschau und Export gleich aussehen.

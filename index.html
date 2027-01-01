@@ -5,7 +5,7 @@
 <title>Motiv Kamera</title>
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#000000">
-<meta name="description" content="Kamera-App, die gute Motive findet, dir zeigt, wohin du schwenken musst, und selbst heranzoomt. Mit Looks, Reglern und Rahmen. Kostenlos und ohne Anmeldung.">
+<meta name="description" content="Kamera-App, die gute Motive findet, dir zeigt, wohin du schwenken musst, und selbst heranzoomt. Fotos, Videos, Stile und Bearbeitung. Kostenlos und ohne Anmeldung.">
 <meta property="og:type" content="website">
 <meta property="og:locale" content="de_DE">
 <meta property="og:title" content="Motiv Kamera">
@@ -17,104 +17,100 @@
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="apple-touch-icon" href="icon-180.png">
 <link rel="icon" type="image/png" href="icon-192.png">
-<link rel="preload" href="fonts/inter.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="css/app.css">
 </head>
 <body data-view="start">
-<canvas id="aura" width="24" height="48" aria-hidden="true"></canvas>
 
-<!-- Start -->
-<section id="start" class="view">
-  <img class="wall" src="img/start-vorn.jpg" alt="" aria-hidden="true">
-  <div class="art" aria-hidden="true">
-    <figure class="neg"><img src="img/start-hinten.jpg" alt=""></figure>
-    <figure class="pola"><img src="img/start-vorn.jpg" alt=""><figcaption>was Motiv sieht.</figcaption></figure>
+<!-- Willkommen -->
+<section id="start" class="view" hidden>
+  <div class="hello">
+    <img src="icon-192.png" alt="">
+    <h1>Willkommen bei Motiv</h1>
+    <ul>
+      <li><i data-i="spark"></i><div><b>Findet das beste Motiv</b><p>Tippe auf das Symbol neben dem Auslöser. Motiv sucht im Kamerabild den schönsten Ausschnitt.</p></div></li>
+      <li><i data-i="target"></i><div><b>Führt dich hin</b><p>Folge dem Pfeil zum gelben Rahmen. In der Mitte zoomt die Kamera selbst heran.</p></div></li>
+      <li><i data-i="lock"></i><div><b>Bleibt auf deinem Gerät</b><p>Die Erkennung läuft hier auf dem Handy. Kein Bild wird verschickt.</p></div></li>
+    </ul>
   </div>
-  <div class="copy glass">
-    <p class="brand">Motiv</p>
-    <h1>Sieh<br>hin.</h1>
-    <p class="lead">Eine Kamera, die gute Motive findet, dir den Weg zeigt und selbst heranzoomt.</p>
-    <button id="go" class="pill">Zeig’s mir</button>
-    <p class="fine">Deine Fotos bleiben auf deinem Gerät. <button class="link" data-sheet="info">Was passiert mit meinen Bildern?</button></p>
-  </div>
+  <div class="go"><p><button class="link" data-privacy>Mehr zu Datenschutz und Speicher</button></p><button id="go" class="pill">Fortfahren</button></div>
 </section>
 
 <!-- Kamera -->
-<section id="cam" class="view" hidden>
-  <header>
-    <button id="ratio" class="top glass" aria-label="Bildformat"><i class="fmt"></i><span>3:4</span><svg class="chev" viewBox="0 0 24 24"><path d="m6 9.5 6 6 6-6"/></svg></button>
-    <span class="gap"></span>
-    <div class="capsule glass">
-    <button id="flash" class="top" aria-label="Blitz" aria-pressed="false"><svg viewBox="0 0 24 24"><path d="M13.5 2.8 6 13.2h5l-1 8 8-11h-5.2z"/><path class="off" d="m4 3.5 16 17"/></svg></button>
-    <button id="menu" class="top" aria-label="Einstellungen"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9.2"/><path d="m14.7 3.2-4.2 7.4M20.7 9.3h-8.5M18 19l-4.3-7.4M9.3 20.8l4.2-7.4M3.3 14.7h8.5M6 5l4.3 7.4"/></svg><svg class="chev" viewBox="0 0 24 24"><path d="m6 9.5 6 6 6-6"/></svg></button>
-    </div>
-  </header>
-  <div class="room">
-    <div class="stage" id="stage">
-      <div class="mirror" id="mirror"><video id="video" playsinline muted autoplay></video><canvas id="still" hidden></canvas></div>
-      <div class="raster" id="raster"></div>
-      <div class="veil" id="veil"></div>
-      <div class="sweep" id="sweep"></div>
-      <svg class="guide" id="guide" aria-hidden="true"><line id="dash" x1="0" y1="0" x2="0" y2="0"/></svg>
-      <div class="frame" id="frame" hidden></div>
-      <div class="level" id="level" hidden><b></b><i></i><b></b></div>
-      <div class="cross" id="cross" hidden></div>
-      <div class="tag glass" id="tag" hidden><span id="tagName"></span><em id="tagState"></em></div>
-      <div class="zoom glass" id="zoom" role="group" aria-label="Zoom"></div>
-      <div class="count" id="count" hidden></div>
-      <div class="blink" id="blink"></div>
-      <div class="card glass" id="intro" hidden><h2>Bereit, wenn du es bist</h2><p>Richte die Kamera auf irgendetwas. Motiv hilft dir beim Bildaufbau.</p><button id="letsgo">Los geht’s</button></div>
-    </div>
-    <div class="nocam" id="nocam" hidden>
-      <h2 id="ncT"></h2><p id="ncP"></p>
-      <button class="pill" id="ncRetry">Kamera einschalten</button>
-      <label class="pill ghost">Foto aufnehmen<input id="shoot" type="file" accept="image/*" capture="environment"></label>
-      <label class="pill ghost">Aus der Mediathek<input id="pickfile" type="file" accept="image/*"></label>
-      <button class="link" id="sample">Mit einem Beispielbild ausprobieren</button>
-    </div>
+<section id="cam" class="view" data-mode="foto" data-phase="still" hidden>
+  <div id="stage">
+    <div id="mirror"><video id="video" playsinline muted autoplay></video><canvas id="still" hidden></canvas></div>
+    <canvas id="ghost" aria-hidden="true"></canvas>
+    <div class="raster" id="raster"></div>
+    <div id="sweep"></div>
+    <svg id="guide" aria-hidden="true"><line id="dash" x1="0" y1="0" x2="0" y2="0"/></svg>
+    <div id="frame" hidden></div>
+    <div id="level" hidden><b></b><i></i><b></b></div>
+    <div id="cross" hidden></div>
+    <div id="focus" hidden><i></i><span data-i="sun"></span></div>
+    <p id="hint" class="glass" role="status"></p>
+    <div id="tag" class="glass" hidden><span id="tagName"></span><em id="tagState"></em></div>
+    <canvas id="dial" aria-hidden="true"></canvas>
+    <div id="zoom" class="glass" role="group" aria-label="Zoom"></div>
+    <div id="count" hidden></div>
+    <div id="blink"></div>
   </div>
-  <p class="hint" id="hint" aria-live="polite"></p>
-  <div class="deck">
-    <button id="roll" class="thumb glass" aria-label="Fotos öffnen"><canvas width="132" height="132"></canvas></button>
-    <div class="cell"><span class="bubble" id="bubShoot" hidden>Jetzt auslösen</span><button id="shutter" class="glass" aria-label="Auslösen"><i></i></button></div>
-    <div class="cell"><span class="bubble right" id="bubScan" hidden>Zum Scannen tippen</span><button id="scan" class="glass" aria-label="Motiv suchen">
-      <svg class="i-go" viewBox="0 0 32 32"><path d="M14 8.5c1 5.8 3.2 8 9 9-5.8 1-8 3.2-9 9-1-5.8-3.2-8-9-9 5.8-1 8-3.2 9-9zM24 6c.5 3 1.5 4 4.5 4.5-3 .5-4 1.5-4.5 4.5-.5-3-1.5-4-4.5-4.5 3-.5 4-1.5 4.5-4.5zM9 3.5c.4 2.3 1.2 3.1 3.5 3.5C10.2 7.4 9.4 8.2 9 10.5 8.6 8.2 7.8 7.4 5.5 7 7.8 6.6 8.6 5.8 9 3.5z"/></svg>
-      <svg class="i-no" viewBox="0 0 24 24"><path d="m6 6 12 12M18 6 6 18"/></svg>
-      <svg class="i-re" viewBox="0 0 24 24"><path d="M19 13a7 7 0 1 1-2.3-5.2L19 10M19 5v5h-5"/></svg></button></div>
+
+  <header id="bar">
+    <div class="side"><button id="flash" class="round glass spin" aria-label="Blitz"></button><button id="picX" class="round glass" data-i="close" aria-label="Zurück zur Kamera"></button></div>
+    <div class="mid"><div id="status" hidden></div><time id="clock">00:00:00</time></div>
+    <div class="side end"><button id="fmt" hidden></button><button id="more" class="round glass spin" data-i="more" aria-label="Kameraregler" aria-expanded="false"></button></div>
+  </header>
+
+  <div id="nocam" hidden>
+    <h2 id="ncT"></h2><p id="ncP"></p>
+    <button class="pill" id="ncRetry">Zugriff erlauben</button>
+    <label class="pill ghost">Foto aufnehmen<input id="shoot" type="file" accept="image/*" capture="environment"></label>
+    <label class="pill ghost">Aus der Mediathek<input id="pickfile" type="file" accept="image/*"></label>
+    <button class="link" id="sample">Mit einem Beispielbild ausprobieren</button>
+  </div>
+
+  <div id="tray" class="glass" role="dialog" aria-label="Kameraregler"></div>
+
+  <div id="deck">
+    <div class="shoot">
+      <div class="cell"><button id="pause" class="round glass spin" data-i="pause" aria-label="Aufnahme anhalten"></button></div>
+      <button id="shutter" aria-label="Auslösen"><i></i></button>
+      <div class="cell"><span class="bubble" id="bubScan" hidden>Motiv suchen</span><button id="scan" class="glass spin" aria-label="Motiv suchen"></button><button id="snap" aria-label="Foto während der Aufnahme"><i></i></button></div>
+    </div>
+    <div class="foot">
+      <button id="roll" aria-label="Letzte Aufnahme ansehen"><canvas width="132" height="132"></canvas></button>
+      <div id="modes"></div>
+      <button id="flip" class="round glass spin" data-i="flip" aria-label="Kamera wechseln"></button>
+    </div>
   </div>
 </section>
 
-<!-- Fotos -->
+<!-- Mediathek -->
 <section id="rollv" class="view" hidden>
-  <header><button class="ico glass" id="rollBack" aria-label="Zur Kamera"><svg viewBox="0 0 24 24"><path d="m14.5 5-7 7 7 7"/></svg></button><h2>Fotos</h2><span class="gap"></span>
-    <label class="txt glass">Importieren<input id="import" type="file" accept="image/*"></label></header>
-  <div class="sheetgrid" id="grid"></div>
-  <p class="fine" id="rollNote"></p>
+  <header class="top"><button class="round glass" id="rollBack" data-i="back" aria-label="Zur Kamera"></button><div class="ttl"><h1>Mediathek</h1><small id="rollNote"></small></div>
+    <label class="round glass" id="add" data-i="plus"><input id="import" type="file" accept="image/*" aria-label="Foto importieren"></label><button class="txt glass" id="pick">Auswählen</button></header>
+  <div id="grid"></div>
+  <footer class="tools" id="many" hidden><button class="round glass" data-i="share" id="manyShare" aria-label="Teilen"></button><span id="manyN"></span><button class="round glass" data-i="trash" id="manyDel" aria-label="Löschen"></button></footer>
+</section>
+
+<!-- Einzelne Aufnahme -->
+<section id="viewer" class="view" hidden>
+  <div id="slides"></div>
+  <header class="top"><button class="round glass" id="vBack" data-i="back" aria-label="Zurück zur Kamera"></button><div class="when glass"><b id="vDay"></b><small id="vTime"></small></div><button class="round glass" id="vAll" data-i="all" aria-label="Alle Aufnahmen"></button></header>
+  <div id="vSeek" hidden><output id="vNow">0:00</output><input type="range" id="vPos" min="0" max="1000" value="0" aria-label="Stelle im Video"><output id="vEnd"></output></div>
+  <footer class="tools"><button class="round glass" id="vShare" data-i="share" aria-label="Teilen oder sichern"></button><div class="duo glass"><button id="vInfo" data-i="info" aria-label="Informationen"></button><button id="vEdit" data-i="sliders" aria-label="Bearbeiten"></button></div><button class="round glass" id="vDel" data-i="trash" aria-label="Löschen"></button></footer>
 </section>
 
 <!-- Bearbeiten -->
 <section id="dark" class="view" hidden>
-  <header><button class="ico glass" id="dkBack" aria-label="Zurück"><svg viewBox="0 0 24 24"><path d="m14.5 5-7 7 7 7"/></svg></button><span class="gap"></span>
-    <div class="capsule glass">
-    <button class="ico" id="dkCut" aria-label="Zuschneiden" aria-pressed="false"><svg viewBox="0 0 24 24"><path d="M7 2.5v14.5h14.5M2.5 7H17v14.5"/></svg></button>
-    <button class="ico" id="dkDel" aria-label="Foto löschen"><svg viewBox="0 0 24 24"><path d="M5 7h14M10 7V4.5h4V7M7 7l1 13h8l1-13M10.5 11v5.5M13.5 11v5.5"/></svg></button>
-    </div></header>
-  <div class="easel" id="easel"><canvas id="photo"></canvas><div class="raster" id="grid3" hidden></div><button class="coach" id="coach" hidden>Jeder Look besteht aus Reglern. Öffne Anpassen und mach ihn zu deinem.</button></div>
-  <nav class="seg glass" id="tabs" role="tablist"></nav>
+  <header class="top"><button class="round glass" id="dkBack" data-i="close" aria-label="Abbrechen"></button><button class="txt glass" id="dkReset" hidden>Original</button><button class="round glass yes" id="dkSave" data-i="check" aria-label="Sichern"></button></header>
+  <div id="easel"><canvas id="photo"></canvas><div class="raster" id="grid3" hidden></div><span id="orig" class="glass" hidden>Original</span></div>
   <div id="tool"></div>
-  <button id="dkSave" class="done glass"><svg viewBox="0 0 24 24"><path d="m5 12.5 4.8 5L19 6.5"/></svg><span>Fertig</span></button>
+  <nav class="glass" id="tabs" role="tablist"></nav>
 </section>
 
-<dialog id="sheet" class="glass"><div class="body" id="sheetBody"></div></dialog>
+<dialog id="prefs" aria-label="Einstellungen"></dialog>
 <div id="toast" role="status"></div>
-
-<template id="t-info">
-  <h2>Deine Bilder</h2>
-  <p>Die ganze Bilderkennung läuft auf deinem Gerät. Kein Foto und kein Kamerabild wird irgendwohin geschickt.</p>
-  <p>Fotos liegen nur in dieser App. Löschst du sie oder ihre Daten, sind die Fotos weg. Sichere deshalb, was dir wichtig ist.</p>
-  <p class="fine left">Startbilder: für diese App gezeichnet. Beispielfoto: Rachel Michetti, CC0. Bildmodelle: TinyCLIP von Microsoft, MIT, und MediaPipe von Google, Apache 2.0. Rechenkern: ONNX Runtime, MIT. Schriften: Instrument Serif, Inter und Courier Prime, OFL.</p>
-  <button class="pill" data-close>Alles klar</button>
-</template>
 
 <script type="module" src="js/main.js"></script>
 </body>

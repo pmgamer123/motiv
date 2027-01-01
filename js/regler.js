@@ -1,0 +1,65 @@
+// Menü über dem Auslöser: Sechs-Punkte-Knopf oder nach oben wischen. Jede Kachel öffnet ihre eigenen Regler.
+import * as cam from './camera.js';
+import { FILMS, LOOK0, film, shared } from './film.js';
+import { $, el, icon, komma, ruler, seg, put } from './ui.js';
+import { SIZES } from './video.js';
+
+const set = cam.set, S = cam.state; let hooks = {}, open = false, at = null;
+const plus = v => (v > .04 ? '+' : '') + komma(v), name = r => cam.LIVE.find(([v]) => v === r)?.[1] || r, FLASH = { auto: 'Auto', on: 'Ein', off: 'Aus' };
+const styleName = () => set.style === 'auto' ? 'Auto' : film(set.style).name, hunt = () => set.auto ? 'auto' : set.find ? 'find' : 'aus';
+const T = {
+  flash: { n: 'Blitz', i: () => ({ on: 'flash', off: 'flashOff', auto: 'flashAuto' }[set.flash]), v: () => FLASH[set.flash], on: () => set.flash === 'on', p: () => seg([['auto', 'Auto'], ['on', 'Ein'], ['off', 'Aus']], set.flash, v => { cam.setting('flash', v); cam.blind(); }) },
+  light: { n: 'Licht', i: () => 'torch', v: () => S.lamp ? 'Ein' : 'Aus', on: () => S.lamp, t: () => cam.flash() },
+  hunt: { n: 'Motivsuche', i: () => 'spark', v: () => ({ aus: 'Tippen', find: 'Auto', auto: 'Auslösen' }[hunt()]), on: () => hunt() !== 'aus', p: () => [seg([['aus', 'Auf Tippen'], ['find', 'Automatisch'], ['auto', 'Mit Auslösen']], hunt(), v => { cam.setting('find', v === 'find'); cam.setting('auto', v === 'auto'); note(); }), el('p', { className: 'note' })] },
+  timer: { n: 'Timer', i: () => 'timer', v: () => set.timer ? `${set.timer} s` : 'Aus', on: () => set.timer > 0, p: () => seg([[0, 'Aus'], [3, '3 s'], [5, '5 s'], [10, '10 s']], set.timer, v => cam.setting('timer', v)) },
+  ev: { n: 'Belichtung', i: () => 'ev', v: () => plus(set.ev), on: () => Math.abs(set.ev) > .04, p: () => ruler({ name: 'Belichtung', min: -2, max: 2, value: set.ev, tick: .1, px: 11, text: plus, on: v => cam.setting('ev', Math.round(v * 10) / 10) }) },
+  style: { n: 'Stile', i: () => 'style', v: styleName, on: () => set.style !== 'natur', p: styles },
+  ratio: { n: 'Format', i: () => 'ratio', v: () => name(S.ratio), on: () => S.ratio !== '3:4', p: () => seg(cam.LIVE, S.ratio, cam.ratio) },
+  grid: { n: 'Raster', i: () => 'grid', v: () => set.grid ? 'Ein' : 'Aus', on: () => set.grid, t: () => cam.setting('grid', !set.grid) },
+  res: { n: 'Auflösung', i: () => 'film', v: () => SIZES[set.res][2].replace(' HD', ''), on: () => set.res !== 1080, p: () => seg([[720, '720p'], [1080, '1080p'], [2160, '4K']], set.res, v => cam.setting('res', v)) },
+  fps: { n: 'Bildrate', i: () => 'fps', v: () => `${set.fps} fps`, on: () => set.fps !== 30, p: () => seg([[24, '24'], [30, '30'], [60, '60']], set.fps, v => cam.setting('fps', v)) },
+  mic: { n: 'Ton', i: () => set.mic ? 'mic' : 'micOff', v: () => set.mic ? 'Ein' : 'Aus', on: () => false, t: () => cam.setting('mic', !set.mic) },
+  set: { n: 'Einstellungen', i: () => 'gear', v: () => '', on: () => false, t: () => { tray(false); hooks.settings(); } },
+};
+const SHOW = { foto: ['flash', 'hunt', 'timer', 'ev', 'style', 'ratio', 'grid', 'set'], video: ['light', 'timer', 'res', 'fps', 'mic', 'grid', 'set'] };
+const NOTE = { aus: 'Die Suche startet, wenn du auf das Symbol neben dem Auslöser tippst.', find: 'Die Suche läuft von selbst. Ausgelöst wird, wenn du drückst.', auto: 'Sucht und fotografiert allein, sobald das Motiv ruhig in der Mitte ist.' };
+const note = () => { const e = $('tray').querySelector('.note'); if (e) e.textContent = NOTE[hunt()]; };
+
+function main() { return el('div', { className: 'tiles' }, ...SHOW[S.mode].map(k => { const t = T[k], b = el('button', { className: 'tile', onclick: () => t.t ? t.t() : go(k) }, el('i'), el('b', { textContent: t.n }), el('small')); b.dataset.k = k; return b; })); }
+function paint() { $('tray').querySelectorAll('.tile').forEach(b => { const t = T[b.dataset.k], v = t.v(); put(b.firstChild, t.i()); b.classList.toggle('lit', t.on()); b.lastChild.textContent = v; b.setAttribute('aria-label', v ? `${t.n}, ${v}` : t.n); }); }
+function go(k, quick) { // Kachel öffnen, k leer: zurück zur Übersicht. Die Höhe gleitet mit.
+  const t = $('tray'), h0 = t.offsetHeight; at = k || null; const kids = k ? [el('header', {}, el('button', { className: 'round', 'data-i': 'back', innerHTML: icon('back'), ariaLabel: 'Alle Regler', onclick: () => go() }), el('h2', { textContent: T[k].n }), el('span'))].concat(T[k].p()) : [main()];
+  t.replaceChildren(el('div', { className: 'pane' }, ...kids)); paint(); note(); if (quick || !h0 || !t.animate) return; const h1 = t.offsetHeight; if (Math.abs(h1 - h0) > 2) t.animate([{ height: h0 + 'px' }, { height: h1 + 'px' }], { duration: 300, easing: 'cubic-bezier(.3,1.2,.4,1)' });
+}
+// Ohne Angabe: ist das Menü offen?
+export function tray(on, k) {
+  if (on === undefined) return open; if (on && (S.rec || S.still || !S.on)) return; if (on && open && !k) return; if (!on && !open) return; open = !!on; if (on) go(k, true); $('tray').classList.toggle('on', open); $('tray').inert = !open; $('cam').classList.toggle('menu', open); $('more').setAttribute('aria-expanded', open); if (!open) { at = null; cam.resume(); }
+}
+
+/* Stile: Vorschaubilder aus dem, was die Kamera gerade sieht */
+function styles() {
+  const box = el('div', { className: 'films' }), L = [['natur', 'Standard'], ['auto', 'Auto'], ...FILMS.slice(1).map(f => [f.id, f.name])], src = cam.frame(200);
+  const B = L.map(([id, n]) => { const c = el('canvas', { width: 128, height: 128 }), b = el('button', { onclick: () => { cam.setting('style', id); mark(); b.scrollIntoView({ inline: 'center', block: 'nearest', behavior: 'smooth' }); } }, c, el('span', { textContent: n })); b.dataset.f = id; return b; }), mark = () => B.forEach(b => b.setAttribute('aria-pressed', b.dataset.f === set.style));
+  box.append(...B); mark(); requestAnimationFrame(() => B.find(b => b.dataset.f === set.style)?.scrollIntoView({ inline: 'center', block: 'nearest' }));
+  if (src) try {
+    const lab = shared(), q = Math.min(src.width, src.height), crop = { x: (1 - q / src.width) / 2, y: (1 - q / src.height) / 2, w: q / src.width, h: q / src.height }; lab.source(src);
+    for (const b of B) { const x = b.firstChild.getContext('2d'); if (S.front) { x.translate(128, 0); x.scale(-1, 1); } x.drawImage(lab.render({ crop, look: { ...LOOK0, film: b.dataset.f === 'auto' ? 'natur' : b.dataset.f, grain: 0 } }, 128), 0, 0, 128, 128); if (b.dataset.f === 'auto') { b.classList.add('auto'); b.insertAdjacentHTML('beforeend', icon('spark')); } }
+  } catch (e) { console.warn('Stile', e); }
+  return box;
+}
+
+/* Kopfleiste: was vom Üblichen abweicht, steht oben in der Mitte */
+function status() {
+  const box = $('status'), video = S.mode === 'video', chip = (k, t, i) => { const b = el('button', { onclick: () => tray(true, k) }, ...(t ? [t] : [])); if (i) b.insertAdjacentHTML('afterbegin', icon(i)); b.setAttribute('aria-label', T[k].n); return b; }, L = [];
+  if (video) { if (!set.mic || S.mute) L.push(chip('mic', '', 'micOff')); } else { if (set.style !== 'natur') L.push(chip('style', styleName())); if (Math.abs(set.ev) > .04) L.push(chip('ev', plus(set.ev))); if (S.ratio !== '3:4') L.push(chip('ratio', name(S.ratio))); if (hunt() === 'auto') L.push(chip('hunt', 'Auto', 'spark')); }
+  if (set.timer) L.push(chip('timer', `${set.timer} s`, 'timer')); const key = L.map(b => b.textContent + b.getAttribute('aria-label')).join('|'); if (box.dataset.k !== key) { box.dataset.k = key; box.replaceChildren(...L); } box.hidden = !L.length;
+  const f = $('fmt'); f.hidden = !video; f.textContent = `${SIZES[set.res][3]} · ${S.on && S.fps && video ? S.fps : set.fps}`; $('modes').mark?.(S.mode);
+}
+export function changed() { status(); if (open) { paint(); if (at && !SHOW[S.mode].includes(at)) go(); else if (!at && $('tray').querySelectorAll('.tile').length !== SHOW[S.mode].length) go(null, true); } }
+export function init(h) {
+  hooks = h; $('tray').inert = true; const m = seg([['video', 'Video'], ['foto', 'Foto']], S.mode, v => { tray(false); cam.mode(v); }); m.id = 'modes'; m.classList.add('glass'); m.setAttribute('aria-label', 'Modus'); $('modes').replaceWith(m);
+  $('more').onclick = () => tray(!open); $('fmt').onclick = () => tray(true, 'res'); $('flash').onclick = cam.flash;
+  // Auf Moduswahl oder Menü wischen
+  const swipe = (e, up, down) => { let y = null, x = 0; e.addEventListener('pointerdown', q => { y = q.clientY; x = q.clientX; }); e.addEventListener('pointerup', q => { if (y == null) return; const d = q.clientY - y; if (Math.abs(d) > 26 && Math.abs(d) > Math.abs(q.clientX - x)) d < 0 ? up?.() : down?.(); y = null; }); e.addEventListener('pointercancel', () => { y = null; }); };
+  swipe($('deck'), () => tray(true), () => tray(false)); swipe($('tray'), null, () => tray(false)); new ResizeObserver(() => m.mark(S.mode)).observe(m); status();
+}
