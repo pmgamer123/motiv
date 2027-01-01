@@ -21,7 +21,7 @@ const dated = async (b, ts) => { const h = new Uint8Array(await b.slice(0, 2).ar
 
 /* ---------- Fertige Dateien ---------- */
 const files = new Map(); // id -> Datei in voller Größe
-const LOOK = ['exp', 'con', 'hi', 'lo', 'warm', 'tint', 'sat', 'sharp', 'grain', 'leak', 'dust', 'hal', 'vig', 'fade'];
+const LOOK = ['exp', 'con', 'hi', 'lo', 'warm', 'tint', 'sat', 'sharp', 'pop', 'grain', 'leak', 'dust', 'hal', 'vig', 'fade'];
 // Unveränderte Fotos gehen ohne neues Rechnen und ohne Verlust hinaus
 const untouched = s => { const k = s.look, c = s.crop; return k.film === 'natur' && !LOOK.some(n => k[n]) && k.frame === 'keiner' && !k.date && !(k.f && s.tiefe) && !s.rot && !s.flip && c.w > .999 && c.h > .999; };
 const jobs = new Map(); // läuft schon? Dann nicht doppelt rechnen

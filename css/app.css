@@ -66,6 +66,7 @@ svg .f{fill:currentColor;stroke:none}
 #sweep{position:absolute;inset:0;overflow:hidden;pointer-events:none;opacity:0;transition:opacity .35s}
 #sweep::before{content:"";position:absolute;inset:-10% 0;background:linear-gradient(100deg,#fff0 20%,#ffffff2b 50%,#fff0 80%);transform:translateX(-100%)}
 #cam[data-phase=suche] #sweep{opacity:1}#cam[data-phase=suche] #sweep::before{animation:sweep 1.5s cubic-bezier(.45,0,.55,1) infinite}
+#cam.fix[data-phase=bereit] #sweep{opacity:1}#cam.fix[data-phase=bereit] #sweep::before{animation:sweep .95s cubic-bezier(.45,0,.55,1) both}
 @keyframes sweep{to{transform:translateX(100%)}}
 #dash{position:absolute;left:50%;top:50%;width:0;height:3px;margin-top:-1.5px;pointer-events:none;transform-origin:0 50%;background:radial-gradient(circle closest-side,var(--yellow) 66%,#0000) 0 0/8px 3px;opacity:0;transition:opacity .25s;will-change:transform}
 #frame{position:absolute;left:0;top:0;border:2.5px solid var(--yellow);border-radius:18px;pointer-events:none;box-shadow:0 0 0 .5px #0003,0 0 18px #ffd60a40;will-change:transform}

@@ -10,7 +10,7 @@ import { move, leaves } from './bewegung.js';
 import * as store from './store.js';
 import { load as loadTiefe, rest, depth, at, guess, tiefe as net } from './tiefe.js';
 import { BLENDEN } from './schaerfe.js';
-import { perfect, blend, pixels, keepIn as inside } from './perfekt.js';
+import { perfect, blend, pixels, inside as within, keepIn as inside } from './perfekt.js';
 
 const TABS = [['anpassen', 'Anpassen', 'exp'], ['portrait', 'Porträt', 'person'], ['looks', 'Stile', 'style'], ['effekte', 'Effekte', 'spark'], ['rahmen', 'Rahmen', 'frame'], ['schnitt', 'Zuschnitt', 'crop']];
 let lab = null, shot = null, small = null, tab = 'anpassen', param = { anpassen: 'exp', effekte: 'grain' }, before = false, raf = 0, hooks = {}, token = 0, was = '', from = 'cam';
@@ -58,7 +58,7 @@ const chip = (t, on, f, i) => { const b = el('button', { className: 'chip', oncl
 function tool() { const T = $('tool'), k = shot.look; T.replaceChildren(); ({ anpassen: knobs, effekte: knobs, portrait, looks, rahmen, schnitt })[tab](T, k); }
 // Runde Knöpfe wie in der Fotos-App: Der Ring zeigt den Wert, die Skala darunter stellt ihn ein
 function knobs(T, k) {
-  const L = SLIDERS[tab].filter(([i]) => !(i === 'sat' && film(k.film).bw)), row = el('div', { className: 'knobs' }), cap = el('p', { className: 'cap2' }), slot = el('div'), mine = x => Math.abs(k[x[0]]) > .004;
+  const L = SLIDERS[tab].filter(([i]) => !(i === 'sat' && film(k.film).bw) && !(i === 'pop' && !shot.sub)), row = el('div', { className: 'knobs' }), cap = el('p', { className: 'cap2' }), slot = el('div'), mine = x => Math.abs(k[x[0]]) > .004;
   const B = L.map(x => { const b = ico(x[0], x[1], () => { pick(x); to(b, 'smooth'); }, 'knob'); return b; }), ring = (b, x) => { b.style.setProperty('--v', read(k, x) / Math.max(Math.abs(x[2]), x[3])); b.classList.toggle('set', mine(x)); }, to = (b, behavior) => row.scrollTo({ left: b.offsetLeft + b.offsetWidth / 2 - row.clientWidth / 2, behavior });
   const pick = x => { param[tab] = x[0]; cap.textContent = x[1]; B.forEach((b, i) => b.setAttribute('aria-pressed', L[i] === x)); slot.replaceChildren(ruler({ name: x[1], min: x[2], max: x[3], value: read(k, x), tick: .02, step: .01, px: 6, text: num, on: v => { write(k, x, v); ring(B[L.indexOf(x)], x); changed(); } })); };
   B.forEach((b, i) => ring(b, L[i])); row.append(...B); if (tab === 'effekte') row.append(ico('dice', 'Muster neu würfeln', () => { k.seed = 1 + Math.floor(Math.random() * 90); changed(); toast('Neues Muster'); }, 'knob'));
@@ -66,7 +66,7 @@ function knobs(T, k) {
   T.append(cap, row, slot); const cur = L.find(x => x[0] === param[tab]) || L[0]; pick(cur); to(B[L.indexOf(cur)], 'instant');
 }
 // Zauberstab: dieselbe Automatik wie beim Fotografieren
-const auto = () => shot.fix ??= blend(perfect(...pixels(small, small.width, small.height, shot.crop)), shot.look.film), fixed = () => Object.entries(auto()).every(([n, v]) => Math.abs((shot.look[n] || 0) - v) < .005);
+const auto = () => shot.fix ??= blend(perfect(...pixels(small, small.width, small.height, shot.crop), { sub: shot.sub && within(shot.crop, shot.sub) }), shot.look.film), fixed = () => Object.entries(auto()).every(([n, v]) => Math.abs((shot.look[n] || 0) - v) < .005);
 // Porträt: Hintergrund unscharf, auch bei Fotos, die ohne Porträtmodus entstanden sind
 let working = false;
 function portrait(T, k) {
