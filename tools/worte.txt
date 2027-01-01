@@ -1,0 +1,365 @@
+# Wortschatz der Motivsuche. Eine Zeile je Motiv:
+# Geschlecht (m f n p) | Name | Name im Akkusativ, falls er sich ändert | englische Beschreibungen mit ; | Fotowert 0 bis 1
+# Geschlecht x = kein Motiv. Dann steht hinter dem Namen, was die App sagt ("Hier ist nur ...").
+
+# Himmel und Wetter
+p|Wolken||dramatic clouds in the sky;a cloudy sky|.5
+m|Himmel||a blue sky;the sky|.3
+m|Sonnenuntergang||a sunset;an orange sunset sky|1
+m|Sonnenaufgang||a sunrise over the horizon|1
+m|Regenbogen||a rainbow in the sky|1
+m|Mond||the moon in the night sky|.95
+m|Sternenhimmel||a starry night sky|1
+m|Nebel||fog over a landscape;misty forest|.6
+m|Blitz||lightning in a storm|1
+m|Schnee||snow covered landscape|.85
+p|Regentropfen||raindrops on a window|.85
+p|Sonnenstrahlen||sun rays shining through clouds or trees|.95
+n|Feuerwerk||fireworks at night|1
+p|Eisblumen||ice crystals and frost on glass|.85
+p|Eiszapfen||icicles hanging from a roof|.8
+
+# Landschaft
+p|Berge||mountains;a mountain range|1
+p|Hügel||rolling hills|.62
+n|Tal||a valley with a village|.9
+m|Wald||a forest;trees in the woods|.85
+m|Waldweg||a path through the forest|.9
+m|Weg||a winding footpath|.7
+n|Feld||a farm field|.7
+f|Wiese||a green meadow|.7
+m|Garten||a garden with plants|.65
+m|Park||a city park|.7
+m|See||a lake;a lake with reflections|.95
+n|Meer||the ocean;the sea with waves|.95
+p|Wellen||ocean waves crashing|.95
+m|Strand||a sandy beach|.95
+p|Klippen||cliffs by the sea|.95
+m|Fluss||a river|.9
+m|Bach||a small stream with rocks|.85
+m|Wasserfall||a waterfall|1
+f|Insel||an island in the water|.9
+f|Düne||sand dunes|.9
+m|Felsen||a big rock formation|.75
+m|Weinberg||a vineyard|.9
+m|Teich||a pond|.75
+m|Ausblick||a scenic view from above;a panoramic view over a town|.6
+f|Spiegelung||a reflection in water or glass|.95
+f|Höhle||a cave|.85
+m|Steg||a wooden pier on a lake|.95
+
+# Pflanzen
+m|Baum||a tree|.75
+p|Bäume||trees|.65
+p|Äste||bare tree branches against the sky|.6
+p|Blätter||leaves|.65
+n|Herbstlaub||colorful autumn leaves|.95
+f|Blume||a flower;a close-up of a flower|.95
+p|Blumen||flowers;a bunch of flowers|.9
+f|Rose||a rose|.95
+f|Tulpe||tulips|.95
+f|Sonnenblume||a sunflower|1
+p|Kirschblüten||cherry blossoms on a branch|1
+m|Blumenstrauß||a bouquet of flowers in a vase|.9
+f|Zimmerpflanze||a potted houseplant|.65
+m|Kaktus||a cactus|.8
+f|Palme||a palm tree|.85
+m|Pilz||a mushroom in the forest|.9
+n|Moos||green moss|.7
+n|Gras||grass|.35
+f|Hecke||a hedge|.3
+m|Busch||a bush|.35
+p|Beeren||berries on a branch|.85
+m|Tannenbaum||a fir tree;a pine tree|.7
+m|Weihnachtsbaum||a decorated christmas tree|.95
+
+# Gebäude und Stadt
+n|Hausdach||a tiled roof of a house;rooftops of houses|.85
+p|Dächer||the rooftops of a town seen from above|.88
+n|Haus||a house|.7
+n|Fachwerkhaus||a half-timbered house|.95
+n|Dorf||a village|.8
+f|Altstadt||an old town street with historic buildings|.95
+f|Stadt||a city seen from above;a cityscape|.9
+f|Skyline||a city skyline|1
+n|Hochhaus||a skyscraper|.85
+n|Gebäude||a building|.6
+f|Fassade||the facade of a building|.75
+f|Kirche||a church|.9
+m|Kirchturm||a church tower|.9
+n|Schloss||a castle;a palace|1
+f|Burg||a medieval castle on a hill|1
+f|Ruine||old ruins|.95
+m|Turm||a tower|.85
+m|Leuchtturm||a lighthouse|1
+f|Windmühle||a windmill|.95
+n|Windrad||a wind turbine|.75
+f|Brücke||a bridge|.9
+m|Brunnen||a fountain|.85
+n|Denkmal||a monument;a statue|.85
+f|Skulptur||a sculpture|.85
+n|Tor||an old gate|.75
+f|Haustür||a front door of a house|.65
+f|Holztür||an old wooden door|.75
+n|Fenster||a window of a house from outside|.55
+m|Fensterblick||a view through a window;looking out of an attic window|.35
+m|Balkon||a balcony|.55
+f|Terrasse||a patio;a terrace with furniture|.6
+n|Dachfenster||a skylight window in a roof|.5
+n|Treppenhaus||a spiral staircase from above|.95
+f|Treppe||stairs;a staircase|.65
+m|Bogengang||an archway corridor|.9
+f|Gasse||a narrow alley|.9
+f|Straße||a street|.6
+f|Kreuzung||a street intersection|.45
+m|Marktplatz||a town square with people|.85
+m|Markt||a street market with stalls|.9
+n|Café||a street cafe with tables|.85
+n|Neonschild||a neon sign at night|.95
+n|Straßenschild||a street sign|.5
+f|Laterne||a street lamp|.7
+p|Lichter||city lights at night;bokeh lights|.95
+n|Graffiti||graffiti on a wall;street art|.9
+f|Ziegelwand||a red brick wall|.35
+m|Zaun||a fence|.35
+n|Geländer||a metal railing|.3
+m|Schornstein||a chimney on a roof|.6
+f|Baustelle||a construction site|.45
+m|Kran||a construction crane|.55
+f|Scheune||an old barn|.85
+m|Bauernhof||a farm|.8
+n|Gewächshaus||a greenhouse|.75
+m|Spielplatz||a playground|.55
+n|Riesenrad||a ferris wheel|1
+n|Karussell||a carousel|.95
+n|Stadion||a stadium|.8
+m|Bahnhof||a train station|.75
+n|Gleis||railroad tracks|.75
+m|Hafen||a harbor with boats|.95
+m|Tunnel||a tunnel|.75
+n|Schwimmbad||a swimming pool|.75
+m|Friedhof||a cemetery|.7
+
+# Menschen
+f|Person||a person|.9
+n|Gesicht||a close-up portrait of a face|1
+n|Porträt||a portrait of a person|1
+n|Selfie||a selfie|.85
+p|Freunde||a group of friends|.95
+f|Gruppe||a group of people|.85
+n|Paar||a couple;two people together|.95
+n|Kind||a child|.95
+n|Baby||a baby|1
+p|Hände||hands|.75
+f|Silhouette||a silhouette of a person against the light|1
+p|Augen||a close-up of an eye|.9
+m|Sportler||an athlete doing sports|.9
+m|Skater||a person skateboarding|.9
+m|Surfer||a surfer on a wave|1
+m|Skifahrer||a person skiing|.95
+m|Radfahrer||a person riding a bicycle|.85
+m|Musiker||a musician playing an instrument|.95
+n|Konzert||a concert with stage lights|.95
+f|Hochzeit||a wedding;a bride and groom|1
+f|Feier||a party;people celebrating|.9
+n|Fußballspiel||a soccer game|.85
+n|Tennisspiel||a person playing tennis|.85
+n|Baseballspiel||a baseball player|.85
+
+# Tiere
+f|Katze||a cat|1
+n|Kätzchen||a kitten|1
+m|Hund||a dog|1
+m|Welpe|Welpen|a puppy|1
+m|Vogel||a bird|.95
+f|Möwe||a seagull|.9
+f|Taube||a pigeon|.75
+f|Ente||a duck on water|.9
+m|Schwan||a swan|.95
+f|Eule||an owl|1
+m|Papagei||a parrot|.95
+n|Huhn||a chicken|.8
+n|Pferd||a horse|1
+f|Kuh||a cow|.9
+p|Schafe||sheep in a field|.9
+f|Ziege||a goat|.9
+n|Schwein||a pig|.85
+m|Hase|Hasen|a rabbit|.95
+n|Eichhörnchen||a squirrel|1
+n|Reh||a deer|1
+m|Fuchs||a fox|1
+m|Igel||a hedgehog|1
+m|Hamster||a hamster|.9
+n|Meerschweinchen||a guinea pig|.9
+m|Elefant|Elefanten|an elephant|1
+f|Giraffe||a giraffe|1
+n|Zebra||a zebra|1
+m|Löwe|Löwen|a lion|1
+m|Tiger||a tiger|1
+m|Bär|Bären|a bear|1
+m|Affe|Affen|a monkey|.95
+m|Fisch||a fish|.85
+n|Aquarium||an aquarium with fish|.85
+m|Schmetterling||a butterfly|1
+f|Biene||a bee on a flower|1
+m|Käfer||a beetle|.85
+f|Libelle||a dragonfly|1
+f|Spinne||a spider|.75
+n|Spinnennetz||a spider web with dew|.95
+f|Schnecke||a snail|.9
+m|Frosch||a frog|.95
+f|Schildkröte||a turtle|.95
+f|Eidechse||a lizard|.9
+m|Pinguin||a penguin|1
+
+# Essen und Trinken
+m|Kaffee||a cup of coffee;latte art|.9
+f|Tasse||a mug;a cup on a table|.7
+m|Tee||a cup of tea|.8
+n|Glas||a glass with a drink|.65
+m|Cocktail||a cocktail|.95
+n|Bier||a glass of beer|.8
+m|Wein||a glass of wine|.9
+f|Flasche||a bottle|.5
+n|Frühstück||a breakfast table from above|.9
+n|Essen||a plate of food;a meal|.85
+f|Pizza||a pizza|.9
+m|Burger||a burger|.9
+p|Nudeln||a plate of pasta|.85
+n|Sushi||sushi|.95
+m|Salat||a salad bowl|.85
+f|Suppe||a bowl of soup|.8
+n|Brot||a loaf of bread|.8
+n|Sandwich||a sandwich|.8
+m|Kuchen||a cake;a piece of cake|.95
+f|Torte||a birthday cake with candles|1
+p|Kekse||cookies|.85
+p|Donuts||donuts|.9
+n|Eis||ice cream|.95
+f|Schokolade||chocolate|.8
+n|Obst||fruit;a fruit bowl|.85
+m|Apfel||an apple|.75
+p|Bananen||bananas|.6
+p|Orangen||oranges|.75
+p|Zitronen||lemons|.8
+p|Erdbeeren||strawberries|.95
+n|Gemüse||vegetables|.75
+p|Tomaten||tomatoes|.8
+m|Kürbis||a pumpkin|.85
+m|Grill||food on a barbecue grill|.8
+
+# Fahrzeuge
+n|Auto||a car|.75
+m|Oldtimer||a vintage classic car|1
+m|Sportwagen||a sports car|1
+m|Transporter||a white van|.35
+m|Campingbus||a camper van|.85
+m|Traktor||a tractor|.8
+m|Lastwagen||a truck|.5
+m|Bus||a bus|.6
+n|Motorrad||a motorcycle|.9
+m|Roller||a scooter|.75
+n|Fahrrad||a bicycle|.8
+m|Zug||a train|.85
+f|Straßenbahn||a tram|.85
+n|Flugzeug||an airplane|.9
+m|Hubschrauber||a helicopter|.9
+m|Heißluftballon||a hot air balloon|1
+n|Boot||a boat on the water|.9
+n|Segelboot||a sailboat|1
+n|Schiff||a ship|.85
+n|Skateboard||a skateboard|.7
+m|Drachen||a kite in the sky|.9
+
+# Dinge
+f|Kerze||a burning candle|.9
+n|Lagerfeuer||a campfire|1
+m|Kamin||a fireplace with fire|.85
+f|Lampe||a lamp|.55
+f|Lichterkette||string lights;fairy lights|.9
+p|Bücher||books on a shelf|.65
+n|Buch||an open book|.7
+f|Uhr||a clock;a wall clock|.55
+f|Armbanduhr||a wrist watch|.8
+f|Brille||glasses|.6
+m|Schmuck||jewelry|.8
+p|Schuhe||a pair of shoes;sneakers|.7
+f|Tasche||a handbag|.55
+m|Rucksack||a backpack|.5
+m|Hut||a hat|.6
+m|Regenschirm||an umbrella|.8
+f|Gitarre||a guitar|.85
+n|Klavier||a piano|.85
+m|Plattenspieler||a record player|.9
+f|Kamera||a camera|.8
+n|Kopfhörer||headphones|.65
+m|Laptop||a laptop on a desk|.45
+m|Arbeitsplatz||a desk setup with a monitor|.55
+m|Gaming-Platz||a gaming setup with colorful led lights|.8
+m|Controller||a video game controller|.6
+n|Spielzeug||toys|.6
+p|Legosteine||lego|.7
+m|Teddy||a teddy bear|.85
+f|Figur||a small figurine|.75
+p|Würfel||dice;a board game|.7
+m|Ball||a ball|.6
+m|Koffer||a suitcase|.5
+n|Gemälde||a painting on a wall|.75
+n|Poster||a poster on a wall|.5
+m|Spiegel||a mirror|.65
+f|Vase||a vase|.7
+m|Korb||a wicker basket|.6
+m|Globus||a globe|.8
+n|Geschenk||a wrapped gift|.85
+m|Luftballon||balloons|.85
+f|Flagge||a flag|.65
+m|Briefkasten||a mailbox|.5
+f|Telefonzelle||a telephone booth|.9
+f|Parkbank||a park bench|.75
+n|Werkzeug||tools|.5
+m|Motor||a close-up of an engine|.7
+f|Schreibmaschine||a typewriter|.9
+n|Schaufenster||a shop window|.75
+m|Strandkorb||a beach chair on the beach|.9
+f|Hängematte||a hammock|.85
+
+# Räume
+n|Wohnzimmer||a cozy living room|.65
+f|Küche||a tidy kitchen|.55
+n|Schlafzimmer||a bedroom with a made bed|.5
+n|Badezimmer||a bathroom|.35
+f|Bibliothek||a library|.9
+m|Flur||a long hallway|.55
+m|Dachboden||an attic room|.5
+m|Sessel||an armchair|.55
+n|Sofa||a couch|.45
+m|Stuhl||a chair|.4
+m|Tisch||a table|.4
+n|Regal||a shelf|.4
+n|Museum||a museum interior|.8
+n|Restaurant||a restaurant interior|.75
+m|Laden||a store interior|.55
+
+# Kein Motiv
+x|eine leere Wand||a blank wall;a plain white wall;an empty white wall
+x|die Zimmerdecke||a plain white ceiling;a ceiling in a room
+x|der Fußboden||a wooden floor;laminate flooring;an empty floor;a tiled floor
+x|der Teppich||a carpet on the floor
+x|der Asphalt||asphalt;bare pavement;concrete ground
+x|eine leere Zimmerecke||an empty corner of a room;an empty room with nothing in it
+x|Stoff||a wrinkled blanket;a close-up of fabric
+x|ein Heizkörper||a radiator on a wall
+x|ein Kabelsalat||tangled cables and a power strip
+x|eine Steckdose||a light switch;a power outlet on a wall
+x|ein Bildschirm||a close-up of a computer screen;a screenshot;text on a screen
+x|ein Fernseher||a television in a room
+x|ein Haufen Kram||a messy pile of stuff;clutter on a table;a pile of clothes
+x|ein Mülleimer||a trash can;garbage
+x|eine Toilette||a toilet
+x|ein Waschbecken||a sink
+x|ein Schrank||a plain white cabinet;a closed wardrobe door
+x|ein Karton||cardboard boxes
+x|eine Tür||a plain white interior door
+x|dein Finger||a finger covering the camera lens
+x|Dunkelheit||a completely dark photo;a black image
+x|Unschärfe||an extremely blurry photo;a motion blurred accidental photo

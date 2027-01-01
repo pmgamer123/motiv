@@ -8,3 +8,6 @@ export async function all() { await ready; const a = db ? await run('readonly', 
 export async function put(s) { await ready; if (db) try { await run('readwrite', o => o.put(s)); mem.delete(s.id); return true; } catch (e) { console.warn('Speichern', e); } mem.set(s.id, s); return false; }
 export async function del(id) { await ready; mem.delete(id); if (db) await run('readwrite', o => o.delete(id)).catch(() => { }); }
 export const pref = { get(k, d) { try { return JSON.parse(localStorage.getItem('motiv.' + k)) ?? d; } catch { return d; } }, set(k, v) { try { localStorage.setItem('motiv.' + k, JSON.stringify(v)); } catch { } } };
+// Beim allerersten Besuch kurz warten, bis der Offline-Speicher bereit ist. Sonst müssten die großen Modelle später noch mal geladen werden.
+const sw = navigator.serviceWorker;
+export const cacheReady = !sw || sw.controller ? Promise.resolve() : Promise.race([new Promise(ok => sw.addEventListener('controllerchange', ok, { once: true })), new Promise(ok => setTimeout(ok, 8000))]);

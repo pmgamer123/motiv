@@ -161,24 +161,27 @@ export function propose(scene, opt) {
   return { ...best, subject: S, ideas };
 }
 
-// Ein Satz Regie. Wichtigstes zuerst.
-export function direct(scene, prop, st) {
-  const S = scene.subject;
-  if (st.dark) return { id: 'dark', t: 'Mehr Licht, bitte.' };
-  if (!S) return { id: 'none', t: 'Zeig mir etwas.' };
-  const who = S.kind === 'person' ? (S.count > 1 ? 'euch' : 'dem Gesicht') : 'dem Motiv';
-  if (S.kind !== 'area') {
-    if (prop.need < MIN_SCALE * 0.72) return { id: 'closer', t: 'Näher ran.' };
-    if (prop.need > 1.28) return { id: 'back', t: 'Einen Schritt zurück.' };
+// Bildaufbau eines beliebigen Ausschnitts, 0 bis 1: Ruhe am Rand, Blickfang auf Drittel oder Mitte, Horizont, keine halben Köpfe
+export function rate(c, { faces = [], objects = [], sal: S, horizon, st }) {
+  let v = .6;
+  if (S?.sal) {
+    const { sal, sw, sh } = S, m = .09, all = salIn(sal, sw, sh, c), inn = salIn(sal, sw, sh, { x: c.x + c.w * m, y: c.y + c.h * m, w: c.w * (1 - 2 * m), h: c.h * (1 - 2 * m) });
+    const calm = all ? clamp((inn / all - .55) / .4, 0, 1) : .5, rich = clamp(all / (c.w * c.h) / 1.6, 0, 1); let x = 0, y = 0, w = 0;
+    for (let j = Math.floor(c.y * sh); j < (c.y + c.h) * sh; j++) for (let i = Math.floor(c.x * sw); i < (c.x + c.w) * sw; i++) { const q = (sal[j * sw + i] || 0) ** 2; x += q * (i + .5) / sw; y += q * (j + .5) / sh; w += q; }
+    const fx = w ? (x / w - c.x) / c.w : .5, fy = w ? (y / w - c.y) / c.h : .5, near = (a, L) => Math.min(...L.map(t => Math.abs(a - t)));
+    v = .35 * calm + .3 * rich + .35 * (1 - clamp(Math.hypot(near(fx, [1 / 3, .5, 2 / 3]), near(fy, [1 / 3, .5, 2 / 3])) / .2, 0, 1));
   }
-  const { x, y } = prop.off, T = 0.13, Ty = S.kind === 'person' ? 0.21 : 0.15; // bei Menschen zählt vor allem Luft über dem Kopf
-  if (Math.abs(x) > T || Math.abs(y) > Ty) {
-    if (Math.abs(x) >= Math.abs(y)) return (x < 0) !== !!st.mirror ? { id: 'left', t: 'Schwenk nach links.', dx: x } : { id: 'right', t: 'Schwenk nach rechts.', dx: x };
-    return y < 0 ? { id: 'up', t: 'Handy etwas höher.' } : { id: 'down', t: 'Handy etwas tiefer.' };
+  if (horizon?.conf > .35) { const h = (horizon.y - c.y) / c.h; if (h > .04 && h < .96) v = v * .7 + .3 * (1 - clamp(near3(h) / .2, 0, 1)); }
+  for (const b of [...faces.map(f => [f.box, .7]), ...objects.filter(o => !o.dull).map(o => [o.box, .55 * Math.min(1, o.box.w * o.box.h / .04) * clamp(((o.score ?? 1) - .35) / .3, 0, 1)])]) {
+    const [q, k] = b, ix = Math.max(0, Math.min(q.x + q.w, c.x + c.w) - Math.max(q.x, c.x)), iy = Math.max(0, Math.min(q.y + q.h, c.y + c.h) - Math.max(q.y, c.y)), part = ix * iy / (q.w * q.h || 1);
+    if (part > .04 && part < .92) v -= k * Math.min(1, 1.6 * (1 - part));
   }
-  if (st.backlit && S.kind === 'person') return { id: 'backlit', t: 'Dreh dich zum Licht.' };
-  if (scene.horizon && scene.horizon.conf > 0.55 && Math.abs(scene.horizon.tilt) > 2.5 && S.kind !== 'person') return { id: 'tilt', t: 'Handy gerade halten.' };
-  if (st.blink) return { id: 'blink', t: 'Augen auf.' };
-  if (st.steady < 0.4) return { id: 'still', t: `Ruhig halten.` };
-  return { id: 'ok', ok: true, t: S.kind === 'person' ? (st.smile > 0.4 ? 'Genau so.' : 'Gut. Jetzt lächeln.') : 'Das ist es.', who };
+  if (st) v -= Math.max(0, .5 - detail(st, c)) * .9; // fast nur leerer Himmel oder leere Wand
+  return clamp(v, 0, 1);
 }
+// Anteil der Fläche, auf der überhaupt etwas zu sehen ist
+function detail(st, c) {
+  const { g, w, h } = st, e = st.edge ??= g.map((v, i) => (i + 1) % w && i + w < g.length ? +(Math.abs(v - g[i + 1]) + Math.abs(v - g[i + w]) > .035) : 0); let n = 0, k = 0;
+  for (let y = Math.floor(c.y * h); y < (c.y + c.h) * h; y++) for (let x = Math.floor(c.x * w); x < (c.x + c.w) * w; x++) { n++; k += e[y * w + x] || 0; } return n ? k / n : 0;
+}
+const near3 = h => Math.min(Math.abs(h - 1 / 3), Math.abs(h - 2 / 3));

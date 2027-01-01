@@ -43,7 +43,7 @@ function bundle(files) {
 
 export class Eyes {
   constructor() {
-    this.face = this.objects = this.pose = null; this.failed = {}; this.loading = {}; this.ts = 0;
+    this.face = this.objects = null; this.failed = {}; this.loading = {}; this.ts = 0;
     this.small = document.createElement('canvas'); this.ctx = this.small.getContext('2d', { willReadFrequently: true });
   }
   async lib() {
@@ -51,13 +51,12 @@ export class Eyes {
       m, files: { wasmLoaderPath: url('vendor/vision_wasm_internal.js'), wasmBinaryPath: url('vendor/vision_wasm_internal.wasm') },
     }));
   }
-  // what: 'face' | 'objects' | 'pose'
+  // what: 'face' | 'objects'
   load(what, onBytes) {
     return this.loading[what] ??= (async () => {
       const spec = {
         face: ['models/face.json', 'FaceLandmarker', { numFaces: 4, outputFaceBlendshapes: true, minFaceDetectionConfidence: 0.5 }],
         objects: ['models/objects.json', 'ObjectDetector', { scoreThreshold: 0.35, maxResults: 8 }],
-        pose: ['models/pose.json', 'PoseLandmarker', { numPoses: 1 }],
       }[what];
       const [{ m, files }, j] = await Promise.all([this.lib(), loadJson(spec[0], onBytes)]);
       const parts = j.files.map(f => ({ name: f.name, data: unb64(f.base64) }));
@@ -82,7 +81,8 @@ export class Eyes {
     const step = 4, w = W / step | 0, h = H / step | 0, g = new Float32Array(w * h);
     let sum = 0, clipLo = 0, clipHi = 0;
     for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
-      const i = (y * step * W + x * step) * 4, v = (d[i] * .299 + d[i + 1] * .587 + d[i + 2] * .114) / 255;
+      let v = 0; for (let j = 0; j < step; j++) for (let k = 0, i = ((y * step + j) * W + x * step) * 4; k < step; k++, i += 4) v += d[i] * .299 + d[i + 1] * .587 + d[i + 2] * .114;
+      v /= 255 * step * step;
       g[y * w + x] = v; sum += v; if (v < .04) clipLo++; if (v > .97) clipHi++;
     }
     let lap = 0, n = 0;
@@ -112,10 +112,6 @@ export class Eyes {
       const b = d.boundingBox, c = d.categories[0], x = Math.max(0, b.originX / W), y = Math.max(0, b.originY / H);
       return { name: c.categoryName, label: DE[c.categoryName] || 'Motiv', person: c.categoryName === 'person', score: c.score, dull: DULL.has(c.categoryName), box: { x, y, w: Math.min(1, (b.originX + b.width) / W) - x, h: Math.min(1, (b.originY + b.height) / H) - y } };
     });
-  }
-  detectPose() {
-    if (!this.pose) return null;
-    return this.pose.detectForVideo(this.small, this.stamp()).landmarks[0] || null;
   }
 }
 
@@ -163,21 +159,43 @@ export function horizon(st) {
   return { y: best.y, tilt: best.tilt, conf: Math.min(1, Math.max(0, (r - 3) / 6)) * Math.min(1, best.s / .25) };
 }
 
-// Kleiner Verfolger: hält einen gewählten Bildteil fest, auch wenn das Handy sich bewegt
+// Verfolger: hält einen Bildteil fest, auch wenn das Handy sich bewegt, und findet ihn wieder.
+// Verglichen wird ein Raster aus 20 x 20 Helligkeiten samt etwas Umgebung (Korrelation, unabhängig von der Belichtung).
+const N = 20, ROOM = 1.3, half = st => st.half ??= (() => { const w = st.w >> 1, h = st.h >> 1, g = new Float32Array(w * h); for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) { const i = y * 2 * st.w + x * 2; g[y * w + x] = (st.g[i] + st.g[i + 1] + st.g[i + st.w] + st.g[i + st.w + 1]) / 4; } return { g, w, h }; })();
 export class Tracker {
-  constructor(st, box) { this.box = { ...box }; this.lost = 0; this.learn(st, 1); }
-  sample(st, b) { const n = 18, o = new Float32Array(n * n); let m = 0; for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) { const x = Math.min(st.w - 1, Math.max(0, Math.round((b.x + b.w * (i + .5) / n) * st.w - .5))), y = Math.min(st.h - 1, Math.max(0, Math.round((b.y + b.h * (j + .5) / n) * st.h - .5))); m += o[j * n + i] = st.g[y * st.w + x]; } m /= o.length; for (let i = 0; i < o.length; i++) o[i] -= m; return o; }
-  learn(st, k) { const s = this.sample(st, this.box); this.t = this.t ? this.t.map((v, i) => v * (1 - k) + s[i] * k) : s; }
-  step(st) {
-    let best = { c: 1e9 }; const B = this.box;
-    for (const z of [.96, 1, 1.04]) for (let dy = -7; dy <= 7; dy++) for (let dx = -7; dx <= 7; dx++) {
-      const w = B.w * z, h = B.h * z, b = { x: B.x + dx / st.w + (B.w - w) / 2, y: B.y + dy / st.h + (B.h - h) / 2, w, h };
-      if (b.x < -b.w * .4 || b.y < -b.h * .4 || b.x + b.w > 1 + b.w * .4 || b.y + b.h > 1 + b.h * .4) continue;
-      const s = this.sample(st, b); let c = 0; for (let i = 0; i < s.length; i += 2) c += Math.abs(s[i] - this.t[i]);
-      c = c / (s.length / 2) + (Math.abs(dx) + Math.abs(dy)) * .0004 + (z !== 1 ? .0015 : 0);
-      if (c < best.c) best = { c, b };
+  constructor(st, box) { this.box = { ...box }; this.lost = 0; this.vx = this.vy = 0; this.t = this.sample(st, box); }
+  // Werte außerhalb des Bilds sind NaN und zählen nicht mit
+  sample(st, b) {
+    const s = b.w * ROOM * st.w / N > 2.4 ? half(st) : st, o = new Float32Array(N * N), dx = b.w * ROOM / N * s.w, dy = b.h * ROOM / N * s.h, x0 = (b.x - b.w * (ROOM - 1) / 2) * s.w + dx / 2 - .5, y0 = (b.y - b.h * (ROOM - 1) / 2) * s.h + dy / 2 - .5;
+    for (let j = 0, i = 0; j < N; j++) for (let k = 0; k < N; k++, i++) {
+      const x = x0 + k * dx, y = y0 + j * dy; if (x < 0 || y < 0 || x > s.w - 1 || y > s.h - 1) { o[i] = NaN; continue; }
+      const a = Math.min(s.w - 2, x | 0), c = Math.min(s.h - 2, y | 0), u = x - a, v = y - c, q = c * s.w + a; o[i] = (s.g[q] * (1 - u) + s.g[q + 1] * u) * (1 - v) + (s.g[q + s.w] * (1 - u) + s.g[q + s.w + 1] * u) * v;
     }
-    if (best.c < .11) { this.box = best.b; this.lost = 0; if (best.c < .06) this.learn(st, .06); } else this.lost++;
-    return this.lost < 10;
+    return o;
+  }
+  match(st, b) { // -1 bis 1
+    const a = this.t, o = this.sample(st, b); let n = 0, sa = 0, so = 0, aa = 0, oo = 0, ao = 0;
+    for (let i = 0; i < a.length; i++) { const p = a[i], q = o[i]; if (p !== p || q !== q) continue; n++; sa += p; so += q; aa += p * p; oo += q * q; ao += p * q; }
+    if (n < N * N * .34) return -1; const va = aa - sa * sa / n, vo = oo - so * so / n; return (ao - sa * so / n) / Math.sqrt(va * vo + 1e-6);
+  }
+  at(b, dx, dy, z = 1) { return { x: b.x + dx + b.w * (1 - z) / 2, y: b.y + dy + b.h * (1 - z) / 2, w: b.w * z, h: b.h * z }; }
+  fine(st, b, c, sx, sy) { // genauer als ein Rasterpunkt, dazu leichte Größenänderung
+    for (const s of [.5, .25]) { let go = true; for (let i = 0; go && i < 4; i++) { go = false; for (const [u, v, z] of [[s, 0, 1], [-s, 0, 1], [0, s, 1], [0, -s, 1], [0, 0, 1 + s * .04], [0, 0, 1 - s * .04]]) { const q = this.at(b, u * sx, v * sy, z), m = this.match(st, q); if (m > c + 1e-4) { c = m; b = q; go = true; } } } }
+    return { b, c };
+  }
+  // Im ganzen Bild (oder im Umkreis range) neu suchen
+  find(st, range = 1, min = .5) {
+    const sx = 1 / st.w, sy = 1 / st.h, B = this.box, S = Math.max(2, Math.round(B.w * st.w / 14)); let best = { c: -1 };
+    for (const z of [1, .92, 1.08]) for (let y = -range; y <= range; y += S * sy) for (let x = -range; x <= range; x += S * sx) { const b = this.at(B, x, y, z), mx = b.x + b.w / 2, my = b.y + b.h / 2; if (mx < 0 || my < 0 || mx > 1 || my > 1) continue; const c = this.match(st, b) - .05 * Math.hypot(x, y); if (c > best.c) best = { c, b }; }
+    if (!best.b) return false; let { b } = best, c = this.match(st, b); for (let s = S / 2; s >= 1; s /= 2) for (const u of [-s, 0, s]) for (const v of [-s, 0, s]) { const q = this.at(best.b, u * sx, v * sy), m = this.match(st, q); if (m > c) { c = m; b = q; } }
+    const f = this.fine(st, b, c, sx, sy); if (f.c < min) return false; this.box = f.b; this.lost = this.vx = this.vy = 0; return true;
+  }
+  step(st) {
+    const sx = 1 / st.w, sy = 1 / st.h, P = this.at(this.box, this.vx, this.vy); let best = { c: -1, b: P };
+    for (let y = -6; y <= 6; y += 2) for (let x = -6; x <= 6; x += 2) { const b = this.at(P, x * sx, y * sy), c = this.match(st, b) - (x * x + y * y) * .0006; if (c > best.c) best = { c, b }; }
+    const q = best.b; for (let y = -1; y <= 1; y++) for (let x = -1; x <= 1; x++) { const b = this.at(q, x * sx, y * sy), c = this.match(st, b); if (c > best.c) best = { c, b }; }
+    const f = this.fine(st, best.b, this.match(st, best.b), sx, sy); this.q = f.c;
+    if (f.c > .55) { this.vx = (f.b.x + f.b.w / 2 - this.box.x - this.box.w / 2) * .7; this.vy = (f.b.y + f.b.h / 2 - this.box.y - this.box.h / 2) * .7; this.box = f.b; this.lost = 0; if (f.c > .8) { const s = this.sample(st, f.b); for (let i = 0; i < s.length; i++) this.t[i] = this.t[i] !== this.t[i] ? s[i] : s[i] !== s[i] ? this.t[i] : this.t[i] * .92 + s[i] * .08; } return true; }
+    this.vx = this.vy = 0; return ++this.lost < 30 && (this.lost % 5 || this.find(st, .5, .6) || true);
   }
 }

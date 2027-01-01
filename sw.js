@@ -1,8 +1,8 @@
 // App offline verfügbar machen. Die großen Modelle werden nach dem ersten Laden behalten.
 // VERSION bei jeder Veröffentlichung hochzählen, LIB nur bei neuen Modellen.
-const VERSION = 'motiv-v1', LIB = 'motiv-lib-1';
+const VERSION = 'motiv-v2', LIB = 'motiv-lib-2';
 const CORE = ['./', 'index.html', 'css/app.css', 'manifest.webmanifest', 'icon-180.png', 'icon-192.png', 'img/start-vorn.jpg', 'img/start-hinten.jpg',
-  ...['main', 'camera', 'compose', 'vision', 'poses', 'film', 'darkroom', 'store', 'ask'].map(f => `js/${f}.js`), ...['instrument-serif', 'inter', 'courier-prime'].map(f => `fonts/${f}.woff2`)];
+  ...['main', 'camera', 'compose', 'vision', 'auge', 'auge-worker', 'suche', 'film', 'darkroom', 'store'].map(f => `js/${f}.js`), ...['instrument-serif', 'inter', 'courier-prime'].map(f => `fonts/${f}.woff2`)];
 self.addEventListener('install', e => { e.waitUntil(caches.open(VERSION).then(c => c.addAll(CORE.map(u => new Request(u, { cache: 'no-cache' }))))); self.skipWaiting(); });
 // Andere Apps unter derselben Adresse haben eigene Speicher, die bleiben unangetastet
 self.addEventListener('activate', e => { e.waitUntil(caches.keys().then(k => Promise.all(k.filter(x => x.startsWith('motiv-') && x !== VERSION && x !== LIB).map(x => caches.delete(x)))).then(() => self.clients.claim())); });

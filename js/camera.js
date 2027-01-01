@@ -1,283 +1,301 @@
-// Kamera: Live-Bild, automatischer Ausschnitt, Regie, Posen und Auto-Auslöser.
+// Kamera: suchen, hinführen, heranzoomen, auslösen.
+// Ablauf (S.phase): still -> suche -> ziel -> zoom -> bereit. Koordinaten beziehen sich auf das ganze Kamerabild, 0..1.
 import { Eyes, saliency, horizon, Tracker } from './vision.js';
-import { propose, direct, mainSubject, cropSize, clampCrop, iou } from './compose.js';
-import { POSES, GROUPS, byId, drawPose, match, fitTo } from './poses.js';
+import { mainSubject, propose, cropSize, clampCrop, iou } from './compose.js';
+import { auge, load as loadAuge, look, same, why, GOOD, SIZE } from './auge.js';
+import { search, words } from './suche.js';
 import { LOOK0, toBlob } from './film.js';
-import { pref } from './store.js';
+import { pref, cacheReady } from './store.js';
 
-const $ = id => document.getElementById(id), wait = ms => new Promise(r => setTimeout(r, ms));
+const $ = id => document.getElementById(id), wait = ms => new Promise(r => setTimeout(r, ms)), now = () => performance.now();
+const limit = (v, a, b) => Math.min(b, Math.max(a, v)), mal = z => String(Math.round(z * 10) / 10).replace(/^0/, '');
 export const RATIOS = { '3:4': 3 / 4, '4:5': 4 / 5, '1:1': 1, '9:16': 9 / 16, '4:3': 4 / 3, '16:9': 16 / 9 };
-const LIVE = ['3:4', '4:5', '1:1', '9:16'];
+export const LIVE = ['3:4', '4:5', '1:1', '9:16'];
 export const eyes = new Eyes();
-const TOTAL = { face: 5010997, objects: 6137176, pose: 7703465 };
+const TOTAL = { auge: SIZE, objects: 6137176, face: 5010997 }, got = {};
+const SHARP = typeof ImageCapture === 'function' && !!ImageCapture.prototype.takePhoto; // echtes Foto statt Videobild
 
-const S = { // Zustand
-  on: false, src: null, sw: 0, sh: 0, still: false, front: false, stream: null, lens: null, wide: null,
-  mode: 'auto', ratio: pref.get('ratio', '3:4'), auto: pref.get('auto', true), pose: byId(pref.get('pose', 'locker')) || POSES[0], flipPose: false, zoom: 1,
-  view: { x: 0, y: 0, w: 1, h: 1 }, target: null, settled: 0, arm: 0, busy: false, last: null, count: 0,
-  faces: [], objects: [], area: null, horizon: null, pick: null, lock: null, seenAt: 0, match: 0, msgUntil: 0, got: {}, sharp: 1,
+export const set = { auto: false, find: false, good: true, zoom: true, edit: true, look: true, grid: true, level: true, mirror: false, date: false, sound: false, timer: 0, flash: false, ...pref.get('set', {}) };
+export function setting(k, v) { set[k] = v; pref.set('set', set); applySettings(k); }
+
+const S = {
+  on: false, src: null, sw: 0, sh: 0, still: false, front: false, stream: null, track: null, base: {}, ratio: pref.get('ratio', '3:4'),
+  hw: false, z: 1, zmin: 1, zmax: 5, view: { x: 0, y: 0, w: 1, h: 1 }, phase: 'still', goal: null, hold: 0, arm: 0, busy: false, taken: [], W: 0, H: 0, faces: [], sharp: 1, run: 0,
 };
-let hooks = {}, tick = 0, gen = 0;
 export const state = S;
+let hooks = {}, gen = 0, zoomRun = 0;
 const Ao = () => RATIOS[S.ratio], As = () => S.sw / S.sh;
 const fullView = () => { const c = cropSize(As(), Ao(), 1); return clampCrop({ x: (1 - c.w) / 2, y: (1 - c.h) / 2, ...c }); };
+const digital = () => fullView().w / S.view.w, total = () => S.z * digital();
+const mid = b => ({ x: b.x + b.w / 2, y: b.y + b.h / 2 });
+// Lage einer Box im Sucher, 0..1, bei der Frontkamera gespiegelt wie das Bild
+const onView = b => { const v = S.view, w = b.w / v.w, x = (b.x - v.x) / v.w; return { x: S.front ? 1 - x - w : x, y: (b.y - v.y) / v.h, w, h: b.h / v.h }; };
 
 /* ---------- Anzeige ---------- */
 function layout() {
-  const room = document.querySelector('.room'), say = document.querySelector('.say').offsetHeight || 64;
-  const W = room.clientWidth - 28 - 20, H = room.clientHeight - 8 - 10 - say; if (W < 50 || H < 50) return;
-  const w = Math.min(W, H * Ao()), h = w / Ao(), st = $('stage');
-  st.style.width = Math.round(w) + 'px'; st.style.height = Math.round(h) + 'px'; S.W = Math.round(w); S.H = Math.round(h);
-  const d = Math.min(2, devicePixelRatio || 1), o = $('over'); o.width = S.W * d; o.height = S.H * d; S.d = d;
-  if (S.src) setView(S.view, false);
+  const room = document.querySelector('.room'), W = room.clientWidth, H = room.clientHeight; if (W < 50 || H < 50) return;
+  const w = Math.min(W, H * Ao()); S.W = Math.round(w); S.H = Math.round(w / Ao());
+  $('stage').style.width = S.W + 'px'; $('stage').style.height = S.H + 'px'; if (S.src) setView(S.view, 0);
 }
-function setView(v, glide = true) {
-  S.view = v; const el = S.src; if (!el || !S.W) return;
-  const s = 1 / v.w, h0 = S.W / As();
-  el.classList.toggle('glide', glide); el.style.width = S.W + 'px'; el.style.height = h0 + 'px';
-  el.style.transform = `translate(${-v.x * s * S.W}px,${-v.y * s * h0}px) scale(${s})`;
-  if (glide) S.glideTill = performance.now() + 750;
-  brackets(glide);
+function setView(v, ms = 0) {
+  S.view = v; const el = S.src; if (!el || !S.W) return; const s = 1 / v.w, h = S.W / As();
+  el.style.transition = ms ? `transform ${ms}ms cubic-bezier(.3,.05,.15,1)` : 'none'; el.style.width = S.W + 'px'; el.style.height = h + 'px';
+  el.style.transform = `translate(${-v.x * s * S.W}px,${-v.y * s * h}px) scale(${s})`;
 }
-// Kamerabild-Koordinate -> Punkt auf der Bühne
-const toStage = p => { let x = (p.x - S.view.x) / S.view.w * S.W; const y = (p.y - S.view.y) / S.view.h * S.H; return { x, y }; };
-function fromStage(px, py) { if (S.front) px = S.W - px; return { x: S.view.x + px / S.W * S.view.w, y: S.view.y + py / S.H * S.view.h }; }
-function brackets(slow) {
-  const b = $('brackets'), t = S.target; b.hidden = !t || S.mode === 'pose'; if (b.hidden) return;
-  const a = toStage(t), z = toStage({ x: t.x + t.w, y: t.y + t.h }), m = 7;
-  const l = Math.max(m, a.x), r = Math.min(S.W - m, z.x), o = Math.max(m, a.y), u = Math.min(S.H - m, z.y);
-  b.classList.toggle('slow', !!slow); b.style.left = (S.front ? S.W - r : l) + 'px'; b.style.top = o + 'px'; b.style.width = Math.max(44, r - l) + 'px'; b.style.height = Math.max(44, u - o) + 'px';
+export function hint(t, hold = 0) { if (now() < S.hintTill && !hold) return; if ($('hint').textContent !== t) $('hint').textContent = t; S.hintTill = hold ? now() + hold : 0; }
+const IDLE = 'Richte die Kamera aus und tippe auf ✦';
+function phase(p) {
+  S.phase = p; S.hold = S.arm = 0; const c = $('cam'), active = p !== 'still';
+  c.dataset.phase = p; document.body.classList.toggle('glow', active);
+  $('scan').setAttribute('aria-label', p === 'still' ? 'Motiv suchen' : p === 'bereit' ? 'Neu suchen' : 'Abbrechen');
+  $('bubScan').hidden = p !== 'still' || S.intro || pref.get('scans', 0) > 2; $('bubShoot').hidden = p !== 'bereit';
+  if (p === 'still') { S.goal = null; hint(IDLE); } else if (p === 'suche') hint('Ich suche ein gutes Motiv.'); if (p !== 'ziel' && p !== 'bereit') $('tag').hidden = true;
+  if (p !== 'ziel') { $('frame').hidden = true; $('dash').style.opacity = 0; } $('cross').hidden = p !== 'ziel' && p !== 'bereit'; $('cross').classList.remove('ok'); open();
 }
-let saidAt = 0, said = '';
-function say(t, sub, hold = 0) {
-  const now = performance.now(); if (now < S.msgUntil && !hold) return;
-  if (t !== said && (hold || now - saidAt > 550)) { $('say').textContent = said = t; saidAt = now; }
-  if (sub != null) $('sub').textContent = sub; if (hold) S.msgUntil = now + hold;
+// Weißer Auslöser heißt: jetzt darfst du. Grau heißt: erst prüft das Auge.
+function open() { $('shutter').classList.toggle('free', S.phase === 'bereit' || !set.good); }
+
+/* ---------- Zoom ---------- */
+function zoomUi() {
+  const L = S.hw ? [S.zmin < 1 ? S.zmin : null, 1, 2, 4.5, 9].filter(z => z && z <= S.zmax + .01) : [1, 2, 4.5], box = $('zoom');
+  if (box.children.length !== L.length || box.dataset.l !== L.join()) { box.dataset.l = L.join(); box.replaceChildren(...L.map(v => { const b = document.createElement('button'); b.onclick = () => { manual(); zoomTo(v, 380); }; return b; })); }
+  const z = total(); let n = 0; L.forEach((v, i) => { if (Math.abs(Math.log(v / z)) < Math.abs(Math.log(L[n] / z))) n = i; });
+  L.forEach((v, i) => { const b = box.children[i], t = mal(i === n ? z : v) + (i === n && mal(z) !== mal(v) ? '×' : 'x'); if (b.textContent !== t) b.textContent = t; b.setAttribute('aria-pressed', i === n); });
 }
-function ring(v, ok) { $('ring').style.strokeDashoffset = 100 - Math.max(0, Math.min(1, v)) * 100; $('shutter').classList.toggle('ok', !!ok); $('brackets').classList.toggle('ok', !!ok); }
+async function hardware(z) {
+  const light = S.lamp ? { torch: true } : {};
+  try {
+    await S.track.applyConstraints({ ...S.base, advanced: [{ zoom: z, ...light }] }); let is = S.track.getSettings?.().zoom;
+    if (is != null && Math.abs(is - z) > .12 * z) { await S.track.applyConstraints({ ...S.base, zoom: z, ...(S.lamp ? { advanced: [light] } : {}) }); is = S.track.getSettings?.().zoom; }
+    S.z = is ?? z; S.zoomFails = 0;
+  } catch (e) { if (++S.zoomFails > 2) { console.warn('Zoom', e); S.hw = false; } }
+}
+// Ziel z insgesamt: erst echte Linse, was fehlt macht der Ausschnitt. at: Ausschnitt, auf den gezielt wird (nur ohne echten Zoom)
+async function zoomTo(z, ms = 650, at = null) {
+  const my = ++zoomRun, F = fullView();
+  if (!S.hw) { const c = at ? clampCrop(at) : (() => { const s = cropSize(As(), Ao(), 1 / limit(z / S.z, 1, 6)), m = mid(S.view); return clampCrop({ x: m.x - s.w / 2, y: m.y - s.h / 2, ...s }); })(); setView(c, ms); zoomUi(); await wait(ms + 40); return my === zoomRun; }
+  const to = limit(z, S.zmin, S.zmax), from = S.z, t0 = now(); if (digital() > 1.01) setView(F, ms);
+  for (let k = ms ? 0 : 1; ; ) { k = ms ? Math.min(1, (now() - t0) / ms) : 1; const e = k * k * (3 - 2 * k); await hardware(from * (to / from) ** e); if (my !== zoomRun) return false; zoomUi(); if (k >= 1 || !S.hw) break; await wait(16); }
+  await wait(120); return my === zoomRun;
+}
+const home = () => S.hw && S.zmin < 1 ? S.zmin : 1;
+function manual() { S.run++; if (S.phase !== 'still') phase('still'); }
 
 /* ---------- Kamera starten ---------- */
 export async function start() {
-  const my = ++gen; stop(false); S.still = false; show('cam');
-  say('Einen Moment.', 'Kamera startet', 400);
+  const my = ++gen; stop(false); S.still = false; hooks.show('cam'); $('cam').classList.remove('off'); $('nocam').hidden = true; hint('Kamera startet'); layout();
   if (!navigator.mediaDevices?.getUserMedia) return none('unavailable');
-  pref.set('wantcam', Date.now());
-  const size = { width: { ideal: 4032 }, height: { ideal: 3024 } }, who = S.lens ? { deviceId: { exact: S.lens } } : { facingMode: S.front ? 'user' : 'environment' };
-  let st;
-  try { st = await navigator.mediaDevices.getUserMedia({ audio: false, video: { ...who, ...size } }); }
-  catch (e) {
-    if (e.name === 'OverconstrainedError' || e.name === 'NotReadableError' || e.name === 'AbortError') { S.lens = null; try { st = await navigator.mediaDevices.getUserMedia({ audio: false, video: { facingMode: S.front ? 'user' : 'environment' } }); } catch (e2) { e = e2; } }
-    if (!st) { const perms = await Promise.race([Promise.resolve(window.claude?.use?.('permissions')).catch(() => null), wait(1500)]); const q = await Promise.resolve(perms?.state?.('camera')).catch(() => null); return my === gen && none(q === 'unavailable' ? 'unavailable' : e.name === 'NotFoundError' ? 'missing' : 'denied'); }
-  }
-  if (my !== gen) { st.getTracks().forEach(t => t.stop()); return; }
-  const v = $('video'); v.srcObject = S.stream = st; v.hidden = false; $('still').hidden = true;
-  await v.play().catch(() => { }); for (let i = 0; i < 60 && !v.videoWidth; i++) await wait(50);
+  // Mit echtem Foto reicht ein kleineres Livebild, das läuft flüssiger
+  const size = SHARP && !S.noPhoto ? { width: { ideal: 1920 }, height: { ideal: 1440 } } : { width: { ideal: 4032 }, height: { ideal: 3024 } }, who = { facingMode: S.front ? 'user' : 'environment' };
+  let st; try { st = await navigator.mediaDevices.getUserMedia({ audio: false, video: { ...who, ...size } }); }
+  catch (e) { try { if (e.name === 'NotAllowedError' || e.name === 'NotFoundError') throw e; st = await navigator.mediaDevices.getUserMedia({ audio: false, video: who }); } catch (e2) { return my === gen && none(e2.name === 'NotFoundError' ? 'missing' : 'denied'); } }
+  if (my !== gen) return st.getTracks().forEach(t => t.stop());
+  const v = $('video'); v.srcObject = S.stream = st; v.hidden = false; $('still').hidden = true; await v.play().catch(() => { });
+  for (let i = 0; i < 80 && !v.videoWidth; i++) await wait(50);
   if (my !== gen) return; if (!v.videoWidth) return none('denied');
-  const tr = st.getVideoTracks()[0], set = tr.getSettings?.() || {}, cap = tr.getCapabilities?.() || {};
-  S.front = set.facingMode ? set.facingMode === 'user' : S.front; $('torch').hidden = !cap.torch; $('torch').setAttribute('aria-pressed', 'false');
+  const tr = S.track = st.getVideoTracks()[0], info = tr.getSettings?.() || {}, cap = tr.getCapabilities?.() || {};
+  S.front = info.facingMode ? info.facingMode === 'user' : S.front; S.base = size; S.torch = !!cap.torch; S.zoomFails = 0;
+  S.hw = !!(cap.zoom && cap.zoom.max > cap.zoom.min * 1.5); S.zmin = S.hw ? cap.zoom.min : 1; S.zmax = S.hw ? cap.zoom.max : 5; S.z = S.hw ? info.zoom || 1 : 1;
   tr.onended = () => S.on && !document.hidden && none('denied');
-  const devs = await navigator.mediaDevices.enumerateDevices().catch(() => []);
-  S.wide = S.front ? null : devs.find(d => d.kind === 'videoinput' && /ultra/i.test(d.label) && !/triple|dual/i.test(d.label))?.deviceId || null;
-  pref.set('wantcam', 0); begin(v, v.videoWidth, v.videoHeight, my);
+  begin(v, v.videoWidth, v.videoHeight, my); if (S.hw && Math.abs(S.z - home()) > .02) await zoomTo(home(), 0);
+  if (my === gen && (set.find || set.auto) && !S.intro) scan();
 }
-// Einzelbild statt Live-Kamera: gleiche Logik, nur ohne Auto-Auslöser
-export async function startStill(img) {
-  const my = ++gen; stop(false); show('cam'); const c = $('still'), w = img.naturalWidth || img.width, h = img.naturalHeight || img.height, k = Math.min(1, 4096 / Math.max(w, h));
+// Einzelbild statt Live-Kamera: gleiche Suche, nur ohne Schwenken
+export function startStill(img) {
+  const my = ++gen; stop(false); hooks.show('cam'); const c = $('still'), w = img.naturalWidth || img.width, h = img.naturalHeight || img.height, k = Math.min(1, 4096 / Math.max(w, h));
   c.width = Math.round(w * k); c.height = Math.round(h * k); c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
-  $('video').hidden = true; c.hidden = false; S.still = true; S.front = false; $('torch').hidden = true;
-  begin(c, c.width, c.height, my);
+  $('video').hidden = true; c.hidden = false; S.still = true; S.front = S.hw = false; S.z = S.zmin = 1; S.track = null; begin(c, c.width, c.height, my); S.intro = false; $('intro').hidden = true; scan();
 }
 function begin(el, w, h, my) {
-  Object.assign(S, { src: el, sw: w, sh: h, on: true, target: null, settled: 0, arm: 0, last: null, faces: [], objects: [], area: null, horizon: null, pick: null, lock: null, seenAt: 0, zoom: 1, sharp: 1, match: 0 });
-  $('cam').classList.remove('off'); $('nocam').hidden = true; $('mirror').classList.toggle('on', S.front); $('selfie').hidden = S.still; $('flip').hidden = S.still;
-  S.view = fullView(); layout(); setView(fullView(), false); zoomUi(); dropUi(); loadModels(); loop(my);
+  Object.assign(S, { src: el, sw: w, sh: h, on: true, faces: [], sharp: 1, prev: null, last: null, hintTill: 0 }); $('cam').classList.remove('off'); $('nocam').hidden = true;
+  $('mirror').classList.toggle('on', S.front); S.view = fullView(); layout(); setView(fullView()); zoomUi(); models(); phase('still'); loop(my);
 }
-export function stop(hide = true) { S.on = false; if (hide) gen++; S.stream?.getTracks().forEach(t => t.stop()); S.stream = null; $('video').srcObject = null; }
+export function stop(hide = true) { S.on = false; S.run++; zoomRun++; if (hide) gen++; S.stream?.getTracks().forEach(t => t.stop()); S.stream = S.track = null; $('video').srcObject = null; document.body.classList.remove('glow'); }
 function none(why) {
-  S.on = false; $('cam').classList.add('off'); $('nocam').hidden = false;
+  S.on = false; phase('still'); $('cam').classList.add('off'); $('nocam').hidden = false; $('intro').hidden = true; hint('', 1);
   const T = {
-    unavailable: ['Live geht hier nicht.', (window.claude ? 'Die Claude-App gibt Seiten keine Live-Kamera.' : 'Dieser Browser gibt die Live-Kamera nicht frei.') + ' Öffne diese Seite in Safari oder Chrome, dann läuft alles automatisch. Hier kannst du trotzdem ein Foto machen, und Motiv findet den besten Ausschnitt.'],
-    denied: ['Kamera ist noch aus.', 'Erlaube den Zugriff, damit Motiv sehen kann, was du siehst. Das Live-Bild bleibt auf deinem Gerät.'],
+    unavailable: ['Live geht hier nicht.', 'Dieser Browser gibt die Live-Kamera nicht frei. Öffne die App in Safari oder Chrome. Ein einzelnes Foto kannst du trotzdem machen, Motiv findet darin den besten Ausschnitt.'],
+    denied: ['Kamera ist noch aus.', 'Erlaube den Zugriff, damit Motiv sehen kann, was du siehst. Das Livebild bleibt auf deinem Gerät.'],
     missing: ['Keine Kamera gefunden.', 'Nimm ein Foto aus der Mediathek, Motiv findet darin den besten Ausschnitt.'],
   }[why]; $('ncT').textContent = T[0]; $('ncP').textContent = T[1]; $('ncRetry').hidden = why !== 'denied';
 }
-function show(v) { hooks.show?.(v); }
-
-function loadModels() {
-  const go = k => { if (eyes.loading[k]) return eyes.loading[k]; S.got[k] = 0; return eyes.load(k, n => { S.got[k] += n; }).then(ok => { delete S.got[k]; return ok; }); };
-  go('face').then(() => go('objects')); if (S.mode === 'pose') go('pose');
+function models() {
+  const go = (k, f) => { if (got[k] === undefined) got[k] = 0; return f(n => { got[k] += n; }).then(ok => { if (ok) got[k] = TOTAL[k]; return ok; }); };
+  if (!S.models) S.models = cacheReady.then(() => go('auge', loadAuge)).then(ok => { if (!ok) S.models = null; }).then(() => eyes.failed.objects || go('objects', f => eyes.load('objects', f))).then(() => eyes.failed.face || go('face', f => eyes.load('face', f)));
 }
-const loadingText = () => { const k = Object.keys(S.got); if (!k.length) return ''; const a = k.reduce((s, x) => s + S.got[x], 0), b = k.reduce((s, x) => s + TOTAL[x], 0); return `KI lädt, ${Math.min(99, Math.round(a / b * 100))} %`; };
+const progress = () => Math.min(99, Math.round((got.auge || 0) / TOTAL.auge * 100));
 
-/* ---------- Sehen und entscheiden ---------- */
-async function loop(my) {
-  let prev = null, tPrev = performance.now();
-  while (S.on && my === gen) {
-    const t0 = performance.now(), dt = Math.min(500, t0 - tPrev); tPrev = t0;
-    if (!document.hidden && !S.busy && $('cam').hidden === false) { try { prev = step(prev, dt); } catch (e) { console.warn('Analyse', e); } }
-    await wait(Math.max(30, 120 - (performance.now() - t0)));
+/* ---------- Suchen ---------- */
+export async function scan(tap = null) {
+  if (!S.on || S.busy) return; const my = ++S.run, alive = () => S.on && my === S.run; pref.set('scans', pref.get('scans', 0) + (S.phase === 'still' ? 1 : 0)); phase('suche'); S.hintTill = 0;
+  const t0 = now(); let tries = 0, missed = 0;
+  while (alive()) {
+    while (alive() && !auge.ready && !auge.failed) { hint(`Die Bild-KI lädt noch, ${progress()} %`); await wait(250); }
+    if (!alive()) return; if (!tries) hint(tap ? 'Ich schaue mir das genauer an.' : 'Ich suche ein gutes Motiv.');
+    const view = snapshot(), at = { ...S.view }, st0 = S.still ? eyesOn(S.src) : S.st || eyesOn(S.src), scene = sceneOf(view); S.sig = sig(st0); tries++;
+    let r = null; try { r = auge.ready ? await search(view, scene, { tap: tries === 1 ? tap : null, alive, avoid: set.auto ? S.taken : [], zoom: total() }) : simple(scene); } catch (e) { console.warn('Suche', e); await wait(400); }
+    if (!alive()) return;
+    if (r?.ok) {
+      const crop = { x: at.x + r.crop.x * at.w, y: at.y + r.crop.y * at.h, w: r.crop.w * at.w, h: r.crop.h * at.h }, w = r.name ? r : words(r.j, scene, r.crop);
+      const t = new Tracker(st0, crop); if (S.still || t.find(S.st || st0)) { S.goal = { ...w, j: r.j, track: t, view: at, s: r.crop.w }; return S.still ? arrive() : lead(); }
+      hint('Halte das Handy kurz ruhig.'); if (++missed > 5) break; await wait(150); continue;
+    }
+    // Nichts Gutes dabei: sagen, warum, und weiterschauen, sobald sich das Bild ändert
+    hint(r?.old ? 'Das habe ich schon. Schwenk weiter.' : `${r?.full?.j ? why(r.full.j) : 'Hier ist gerade kein gutes Motiv.'} ${S.still ? 'Nimm ein anderes Bild.' : 'Schwenk langsam weiter.'}`);
+    if (S.still) { await wait(2600); break; }
+    const t1 = now(); while (alive() && now() - t1 < 4000 && !(now() - t1 > 500 && changed(S.sig) > .045 && S.steady > .45)) await wait(80);
+    if (now() - t0 > (set.find || set.auto ? 9e5 : 45000)) break;
   }
+  if (alive()) { phase('still'); hint(S.still ? IDLE : 'Nichts Gutes gefunden. Such dir eine andere Ecke und tippe auf ✦', 3500); }
 }
-function step(prev, dt) {
-  tick++; eyes.grab(S.src, S.sw, S.sh); const st = eyes.stats(prev, dt), now = performance.now(); S.st = st;
-  if (S.still) st.steady = 1; S.sharp = Math.max(st.sharp, S.sharp * .995);
-  const posing = S.mode === 'pose';
-  // reihum, damit das Bild flüssig bleibt
-  const turn = posing ? 9 : tick % 3; let f;
-  if (turn === 0 || (turn === 9 && tick % 5 === 0)) { f = eyes.detectFaces(); if (f) { if (f.length || ++S.noFace > 2) S.faces = f; if (f.length) S.noFace = 0; } }
-  else if (turn === 1) { const o = eyes.detectObjects(); if (o) { if (o.length || ++S.noObj > 2) S.objects = o; if (o.length) S.noObj = 0; } }
-  else if (turn === 2 || !S.sal) { S.sal = saliency(st); S.horizon = horizon(st); }
-  const steadyEma = S.steady = (S.steady ?? 1) * .6 + st.steady * .4;
-  const face = S.faces[0], flags = { mirror: S.front, steady: S.still ? 1 : steadyEma, dark: st.mean < .09, blink: S.faces.some(x => x.blink > .55), smile: S.faces.length ? S.faces.reduce((a, x) => a + x.smile, 0) / S.faces.length : 0, backlit: !!face && backlit(st, face.box) };
-  if (posing) return poseStep(st, flags, dt, now), st;
-
-  // Motiv
-  if (S.pick) { if (!S.pick.step(st)) { S.pick = null; dropUi(); say('Motiv verloren.', '', 1200); } }
-  if (S.lock?.tracker) { if (!S.lock.tracker.step(st)) { if (S.lock.hunt) { S.lock.tracker = null; } else { S.lock = null; dropUi(); } } }
-  else if (S.lock) { hunt(st); }
-  let scene, prop;
-  if (S.lock) {
-    const b = S.lock.tracker?.box; if (!b) { S.target = null; $('tag').hidden = true; brackets(); say(S.lock.say || 'Schwenk zurück zum Motiv.', 'Vergleich unten rechts'); ring(.15); S.arm = 0; if (iou(S.view, fullView()) < .97 && now > (S.glideTill || 0)) setView(fullView()); return st; }
-    const crop = clampCrop(b); prop = { crop, off: { x: (b.x - crop.x) / b.w, y: (b.y - crop.y) / b.h }, need: 1, score: .86, s: 1, shot: { name: S.lock.title }, subject: { kind: 'thing', label: S.lock.title } };
-    scene = { subject: prop.subject, horizon: null };
-  } else {
-    let faces = S.faces, objects = S.objects, pick = null;
-    if (S.pick) { const b = S.pick.box, c = { x: b.x + b.w / 2, y: b.y + b.h / 2 }, has = o => c.x > o.box.x && c.x < o.box.x + o.box.w && c.y > o.box.y && c.y < o.box.y + o.box.h; faces = faces.filter(has).slice(0, 1); objects = objects.filter(has).sort((p, q) => p.box.w * p.box.h - q.box.w * q.box.h).slice(0, 1); if (!faces.length && !objects.length) pick = { kind: 'thing', count: 1, label: 'Dein Motiv', box: b, focus: c, yaw: 0 }; }
-    const subject = mainSubject({ faces, objects, area: S.sal?.area, pick });
-    scene = { As: As(), subject, others: subject ? S.objects.map(o => o.box).filter(b => iou(b, subject.box) < .2) : [], sal: S.sal?.sal, sw: S.sal?.sw, sh: S.sal?.sh, horizon: S.horizon };
-    prop = propose(scene, { Ao: Ao(), last: S.target });
-  }
-  S.prop = prop; S.scene = scene;
-  if (prop) { const old = S.target, n = prop.crop, k = old && iou(old, n) > .55 ? .45 : 1; S.target = k < 1 ? { x: old.x + (n.x - old.x) * k, y: old.y + (n.y - old.y) * k, w: old.w + (n.w - old.w) * k, h: old.h + (n.h - old.h) * k } : n; S.seenAt = now; S.settled = old && iou(old, S.target) > .8 ? S.settled + dt : 0; }
-  else if (now - S.seenAt > 1400) { S.target = null; S.settled = 0; if (S.mode === 'auto' && iou(S.view, fullView()) < .97) setView(fullView()); }
-  const moving = now < (S.glideTill || 0);
-  if (S.mode === 'auto' && S.target && !moving && S.settled > 480) { const o = iou(S.view, S.target); if (o < (S.lock ? .9 : .84)) setView({ ...S.target }); }
-  if (!moving) brackets();
-
-  const d = S.still ? { ok: !!prop, id: 'bild', t: prop ? 'So würde ich’s nehmen.' : 'Ich nehme alles.' } : direct(scene, prop, flags), near = S.target ? iou(S.view, S.target) : 0;
-  const light = Math.max(0, 1 - st.clipHi * 3 - Math.max(0, .22 - st.mean) * 3), expr = scene.subject?.kind === 'person' && S.faces.length ? (flags.blink ? 0 : .7) + .3 * flags.smile : .8;
-  const M = S.score = prop ? .45 * prop.score + .2 * light + .15 * flags.steady + .2 * expr : 0;
-  const what = scene.subject ? scene.subject.label : '', x = S.view.w ? fullView().w / S.view.w : 1;
-  const tag = $('tag'); tag.hidden = !what || what === 'Motiv' || !!S.lock || !!S.pick; if (!tag.hidden) tag.textContent = what;
-  say(d.t, loadingText() || (prop && d.ok ? [prop.shot.name, x > 1.05 ? x.toFixed(1).replace('.', ',') + '×' : ''].filter(Boolean).join(' · ') : prop?.shot.note && d.id === 'still' ? prop.shot.name : ''));
-  const ok = d.ok && (S.still || st.sharp > S.sharp * .6) && (S.mode === 'frei' || near > .78) && !moving; ring(prop ? Math.max(.08, (M - .3) / .6) : 0, ok);
-  // Auto-Auslöser
-  if (ok && S.auto && !$("sheet").open && !S.still && S.mode === 'auto' && M > (scene.subject.kind === 'area' ? .74 : .68) && awake() && fresh(st, flags, now)) { S.arm += dt; if (S.arm > 650) { S.arm = 0; capture(true); } } else S.arm = 0;
-  overlay(null); return st;
-}
-const awake = () => ['face', 'objects'].every(k => eyes[k] || eyes.failed[k]); // erst auslösen, wenn die Erkennung wirklich da ist
-function backlit(st, b) { let a = 0, n = 0; for (let y = Math.floor(b.y * st.h); y < (b.y + b.h) * st.h; y++) for (let x = Math.floor(b.x * st.w); x < (b.x + b.w) * st.w; x++) if (x >= 0 && y >= 0 && x < st.w && y < st.h) { a += st.g[y * st.w + x]; n++; } return n > 6 && a / n < .2 && st.mean > a / n * 1.9; }
-// Nicht zehnmal dasselbe Bild: erst wieder auslösen, wenn sich etwas getan hat
+function snapshot(w = 768) { const c = document.createElement('canvas'), v = S.view; c.width = w; c.height = Math.round(w / Ao()); c.getContext('2d').drawImage(S.src, v.x * S.sw, v.y * S.sh, v.w * S.sw, v.h * S.sh, 0, 0, c.width, c.height); return c; }
+function eyesOn(src) { eyes.grab(src, S.sw, S.sh); return eyes.stats(null); }
+function sceneOf(view) { eyes.grab(view, view.width, view.height); const st = eyes.stats(null), faces = eyes.detectFaces() || [], objects = eyes.detectObjects() || []; return { Ao: Ao(), faces, objects, sal: saliency(st), horizon: horizon(st), st }; }
+// Ohne Bild-KI (zum Beispiel kein Speicher): nur Gesichter und bekannte Dinge
+function simple(scene) { const sub = mainSubject(scene), p = sub && propose({ As: Ao(), subject: sub, others: [], ...scene.sal, horizon: scene.horizon }, { Ao: Ao() }); return p && { ok: p.score > .6, crop: p.crop, name: sub.label, hint: 'Fokussiere auf die Mitte des Rahmens.', j: null }; }
 const sig = st => { const o = []; for (let j = 0; j < 16; j++) for (let i = 0; i < 12; i++) o.push(st.g[Math.floor((j + .5) / 16 * st.h) * st.w + Math.floor((i + .5) / 12 * st.w)]); return o; };
-function fresh(st, fl, now) { const l = S.last; if (!l) return true; if (now - l.at < 2200) return false; const s = sig(st); let d = 0; for (let i = 0; i < s.length; i++) d += Math.abs(s[i] - l.sig[i]); return d / s.length > .055 || fl.smile > l.smile + .3; }
+const changed = a => { if (!S.st) return 1; const b = sig(S.st); return a.reduce((s, v, i) => s + Math.abs(v - b[i]), 0) / a.length; };
 
-function poseStep(st, fl, dt, now) {
-  const lm = eyes.detectPose(); S.lm = lm; const P = S.pose;
-  if (lm) {
-    let x0 = 1, y0 = 1, x1 = 0, y1 = 0; lm.forEach((p, i) => { if ((p.visibility ?? 1) < .4) return; x0 = Math.min(x0, p.x); x1 = Math.max(x1, p.x); y0 = Math.min(y0, p.y); y1 = Math.max(y1, p.y); void i; });
-    const hh = Math.abs((lm[11].y + lm[12].y) / 2 - lm[0].y) * 1.5 || .1; y0 = Math.max(0, y0 - hh * .6);
-    const box = { x: Math.max(0, x0), y: y0, w: Math.min(1, x1) - Math.max(0, x0), h: Math.min(1, y1) - y0 };
-    const sub = { kind: 'person', count: P.bodies.length, label: 'Person', box, head: { x: lm[0].x - hh * .4, y: lm[0].y - hh * .5, w: hh * .8, h: hh }, headH: hh, focus: { x: box.x + box.w / 2, y: lm[0].y }, yaw: 0 };
-    const s = Math.min(1, Math.max(.4, P.frame === 'halb' ? hh / cropSize(As(), Ao(), 1).h / .17 : Math.max(box.h / cropSize(As(), Ao(), 1).h / .76, box.w / cropSize(As(), Ao(), 1).w / .8))), z = cropSize(As(), Ao(), s);
-    const want = P.frame === 'halb' ? { x: sub.focus.x - z.w / 2, y: lm[0].y - z.h * .3, ...z } : { x: sub.focus.x - z.w / 2, y: box.y + box.h / 2 - z.h * .52, ...z }, c = clampCrop(want);
-    S.target = S.target && iou(S.target, c) > .5 ? { x: S.target.x * .7 + c.x * .3, y: S.target.y * .7 + c.y * .3, w: S.target.w * .7 + c.w * .3, h: S.target.h * .7 + c.h * .3 } : c;
-    if (now > (S.glideTill || 0) && iou(S.view, S.target) < .8) setView({ ...S.target });
-    const m = match(P, lm, As(), S.flipPose); S.match = S.match * .5 + m.score * .5;
-    const ok = S.match > .84; ring(Math.max(0, (S.match - .35) / .6), ok); say(ok ? 'Halten.' : m.hint, loadingText() || `${P.name} · ${Math.round(S.match * 100)} %`);
-    if (ok && S.auto && !$("sheet").open && !S.still && !fl.blink && (!S.last || now - S.last.at > 3000)) { S.arm += dt; if (S.arm > 600) { S.arm = 0; capture(true); } } else S.arm = 0;
-  } else { S.match = 0; ring(0); say(eyes.pose || eyes.failed.pose ? P.name + '.' : 'Gleich geht’s los.', loadingText() || P.tip); if (now > (S.glideTill || 0) && iou(S.view, fullView()) < .97) setView(fullView()); }
-  overlay(lm);
+/* ---------- Hinführen und heranzoomen ---------- */
+function lead() { phase('ziel'); S.ease = null; $('tagName').textContent = S.goal.name; hint(S.goal.hint); draw(); }
+async function arrive() {
+  const g = S.goal, my = S.run; phase('zoom'); hint(g.hint);
+  const box = g.track.box, z = total() * S.view.w / box.w; S.back = total();
+  if (set.zoom || S.still) { if (!await zoomTo(z, 700, box) || my !== S.run || !S.on) return; } else if (!S.hw) await wait(200);
+  if (!S.still) { // Nach dem Zoom dasselbe Motiv wiederfinden, damit ich merke, wenn du wegschwenkst
+    const st = S.st = eyesOn(S.src); if (S.hw || !set.zoom) { const k = set.zoom ? z / total() : 1, v = S.view, w = set.zoom ? v.w / k : g.track.box.w, h = set.zoom ? v.h / k : g.track.box.h, m = mid(set.zoom ? v : g.track.box); g.track.box = { x: m.x - w / 2, y: m.y - h / 2, w, h }; if (!g.track.find(st, .3)) g.track = new Tracker(st, { x: m.x - w / 2, y: m.y - h / 2, w, h }); }
+  }
+  if (auge.ready && g.j) { const j = await look(S.src, S.sw, S.sh, S.view).catch(() => null); if (my !== S.run || !S.on) return; if (j) { g.now = j; if (!S.still && j.score < GOOD - .16) { S.taken.push(j.f); hint('Aus der Nähe doch nicht so gut. Ich suche weiter.', 1600); return retreat(); } } }
+  phase('bereit'); S.ease = null; S.checked = now(); $('tagName').textContent = g.name; $('tag').hidden = false; hint(g.hint); draw(); ping(); if (S.still) hint('So würde ich es nehmen.');
 }
-function overlay(lm) {
-  const o = $('over'), c = o.getContext('2d'); if (S.mode !== 'pose') { if (S.inked) { c.clearRect(0, 0, o.width, o.height); S.inked = false; } return; }
-  c.clearRect(0, 0, o.width, o.height); S.inked = true; const d = S.d;
-  const fit = lm && S.pose.bodies.length === 1 && performance.now() > (S.glideTill || 0) ? fitTo(S.pose, lm, p => { const q = toStage(p); return { x: q.x * d, y: q.y * d }; }, S.flipPose) : null;
-  const half = S.pose.frame === 'halb', r = half ? { x: o.width * .05, y: o.height * .1, w: o.width * .9, h: o.height * 1.55 } : { x: o.width * .1, y: o.height * .1, w: o.width * .8, h: o.height * .84 };
-  if (!fit && performance.now() < (S.glideTill || 0)) return;
-  drawPose(c, S.pose, r, { color: S.match > .84 ? '#9ef0b7' : '#ffffff', style: 'ghost', mirror: S.flipPose, line: 2.5 * d, fit });
+async function retreat() { S.run++; const my = S.run; phase('suche'); await zoomTo(S.back || home(), 420); if (my === S.run && S.on) scan(); }
+const DIR = [['rechts', 1, 0], ['links', -1, 0], ['unten', 0, 1], ['oben', 0, -1]];
+function draw() { // Rahmen, Strichlinie, Schild und Pfeil an ihre Stelle
+  const g = S.goal; if (!g || (S.phase !== 'ziel' && S.phase !== 'bereit')) return; const r = onView(g.track.box);
+  const e = S.ease = S.ease ? Object.fromEntries(Object.keys(r).map(k => [k, S.ease[k] + (r[k] - S.ease[k]) * .5])) : r, W = S.W, H = S.H, c = mid(e), dx = c.x - .5, dy = c.y - .5, far = Math.hypot(dx, dy / Ao());
+  const tag = $('tag'), state = $('tagState'), arrow = a => { state.className = 'arrow'; state.textContent = ''; state.style.setProperty('--a', a + 'rad'); }, ang = Math.atan2(dy * H, dx * W);
+  if (S.phase === 'ziel') {
+    const f = $('frame'); f.hidden = false; f.style.transform = `translate(${e.x * W}px,${e.y * H}px)`; f.style.width = e.w * W + 'px'; f.style.height = e.h * H + 'px';
+    const d = $('dash'); d.setAttribute('x1', W / 2); d.setAttribute('y1', H / 2); d.setAttribute('x2', c.x * W); d.setAttribute('y2', c.y * H); d.style.opacity = far > .05 ? 1 : 0;
+    tag.hidden = false; tag.classList.remove('up'); const tw = tag.offsetWidth, x = limit(c.x * W - tw / 2, 8, W - tw - 8), under = (e.y + e.h) * H + 10; tag.style.transform = `translate(${x}px,${limit(under > H - 92 ? e.y * H - 44 : under, 10, H - 92)}px)`; arrow(ang);
+    $('cross').classList.toggle('ok', far < .085);
+  } else {
+    const ok = S.centered = far < .17; tag.classList.add('up'); tag.style.transform = `translate(${(W - tag.offsetWidth) / 2}px,14px)`; $('cross').classList.toggle('ok', ok); $('bubShoot').hidden = !ok; $('shutter').classList.toggle('free', ok || !set.good);
+    if (ok) { state.className = 'ready'; state.textContent = 'Bereit'; } else arrow(ang);
+    if (!S.still) { const way = [...DIR].sort((a, b) => b[1] * dx + b[2] * dy - a[1] * dx - a[2] * dy)[0][0]; hint(ok ? g.hint : `Etwas weiter nach ${way}.`); }
+  }
+  return far;
+}
+
+/* ---------- Laufende Beobachtung ---------- */
+async function loop(my) {
+  let t = now(), n = 0;
+  while (S.on && my === gen) {
+    const t0 = now(), dt = Math.min(300, t0 - t); t = t0; const fast = S.phase === 'ziel' || S.phase === 'bereit';
+    if (!document.hidden && !S.busy && !$('cam').hidden && !S.still) try { step(dt, ++n); } catch (e) { console.warn('Analyse', e); }
+    await wait(Math.max(12, (fast ? 40 : 110) - (now() - t0)));
+  }
+}
+function step(dt, n) {
+  if (S.phase === 'zoom') return; eyes.grab(S.src, S.sw, S.sh); const st = eyes.stats(S.prev, dt); S.prev = S.st = st; S.steady = (S.steady ?? 1) * .6 + st.steady * .4; S.sharp = Math.max(st.sharp, S.sharp * .995);
+  const g = S.goal; if (!g || (S.phase !== 'ziel' && S.phase !== 'bereit')) return;
+  if (!g.track.step(st)) { hint('Verloren. Ich suche neu.', 900); return S.phase === 'bereit' ? retreat() : scan(); }
+  if (S.phase === 'bereit' && !S.hw && set.zoom) { const b = clampCrop(g.track.box), v = S.view; if (iou(v, b) > .5) setView({ x: v.x + (b.x - v.x) * .35, y: v.y + (b.y - v.y) * .35, w: v.w, h: v.h }); } // digital: Ausschnitt bleibt am Motiv
+  const far = draw();
+  if (S.phase === 'ziel') { S.hold = far < .085 ? S.hold + dt : 0; if (S.hold > 240) arrive(); return; }
+  if (far > .5) return retreat();
+  if (n % 6 === 0) S.faces = eyes.detectFaces() || S.faces;
+  if (auge.ready && g.j && now() - S.checked > 1700 && !S.checking) { S.checking = true; S.checked = now(); const my = S.run; look(S.src, S.sw, S.sh, S.view).then(j => { if (my !== S.run || S.phase !== 'bereit') return; g.now = j; g.bad = j.score < GOOD - .2 ? (g.bad || 0) + 1 : 0; if (g.bad > 1) { hint('Das Motiv ist weg. Ich suche neu.', 1200); retreat(); } }).catch(() => { }).finally(() => { S.checking = false; }); }
+  const calm = S.centered && S.steady > .5 && st.sharp > S.sharp * .5 && !S.faces.some(f => f.blink > .55) && !$('sheet').open;
+  S.arm = set.auto && calm ? S.arm + dt : 0; if (S.arm > 650) { S.arm = 0; capture(true); }
 }
 
 /* ---------- Auslösen ---------- */
 let FC = null;
-export async function capture(auto = false) {
-  if (S.busy || !S.on) return; S.busy = true; $('shutter').classList.add('busy');
+async function press() {
+  if (S.busy || !S.on) return; const sh = $('shutter');
+  if (set.good && S.phase !== 'bereit') { // Nur gute Motive: erst nachsehen
+    if (!auge.ready && !auge.failed) { models(); return hint(`Die Bild-KI lädt noch, ${progress()} %`, 1500); }
+    if (auge.ready) { S.run++; const my = S.run; if (S.phase !== 'still') phase('still'); const j = await look(S.src, S.sw, S.sh, S.view).catch(() => null); if (my !== S.run) return; if (j && j.score < GOOD - .03) { sh.classList.remove('no'); void sh.offsetWidth; sh.classList.add('no'); return hint(`${why(j)} Kein Foto.`, 2600); } S.judge = j; }
+  } else if (S.phase === 'bereit' && set.good && !S.centered && !S.still) return hint('Erst wieder in die Mitte schwenken.', 1200);
+  if (set.timer && !S.still) { const my = S.run, c = $('count'); for (let i = set.timer; i > 0; i--) { c.textContent = i; c.hidden = false; await wait(1000); if (my !== S.run || !S.on) { c.hidden = true; return; } } c.hidden = true; }
+  capture(false);
+}
+async function photo() { // Foto in voller Auflösung, sonst das beste Bild aus einer kurzen Serie
+  const shrink = (src, w, h) => { const k = Math.min(1, 4096 / Math.max(w, h)); FC.width = Math.round(w * k); FC.height = Math.round(h * k); FC.getContext('2d').drawImage(src, 0, 0, FC.width, FC.height); };
+  FC ??= document.createElement('canvas'); const flash = set.flash && !S.still;
+  if (flash && S.front) { $('blink').classList.add('light'); await wait(260); }
   try {
-    FC ??= document.createElement('canvas'); const k = Math.min(1, 4096 / Math.max(S.sw, S.sh)); FC.width = Math.round(S.sw * k); FC.height = Math.round(S.sh * k);
-    const x = FC.getContext('2d'), n = S.still ? 1 : auto ? 5 : 3, people = S.faces.length > 0; let best = -1, smile = 0, prev = null, keep = null;
-    for (let i = 0; i < n; i++) { // kurze Serie, nur das beste Bild bleibt
-      if (i) await wait(70); eyes.grab(S.src, S.sw, S.sh); const st = eyes.stats(prev); prev = st; let q = st.sharp / (S.sharp || 1);
-      if (people && !S.still) { const f = eyes.detectFaces() || []; if (f.length) { const b = Math.max(...f.map(v => v.blink)), s = f.reduce((a, v) => a + v.smile, 0) / f.length; q += (1 - b) * .9 + s * .5; smile = Math.max(smile, s); } }
-      if (q > best + .02) { best = q; x.drawImage(S.src, 0, 0, FC.width, FC.height); keep = st; }
-    }
-    const b = $('blink'); b.classList.remove('go'); void b.offsetWidth; b.classList.add('go'); say(auto ? 'Hab’s.' : 'Im Kasten.', '', 1100);
-    S.last = { at: performance.now(), sig: sig(keep), smile };
-    const crop = clampCrop({ ...S.view }), label = S.mode === 'pose' ? S.pose.name : S.lock ? S.lock.title : S.prop?.subject?.label && S.prop.subject.label !== 'Motiv' ? S.prop.subject.label : S.prop?.shot?.name || 'Foto';
-    const blob = await toBlob(FC, .92), person = S.mode === 'pose' || S.prop?.subject?.kind === 'person';
-    const shot = { id: Date.now() + '-' + Math.random().toString(36).slice(2, 6), ts: Date.now(), blob, w: FC.width, h: FC.height, crop, rot: 0, flip: false, label, auto, score: Math.round(100 * (S.mode === 'pose' ? .5 + S.match / 2 : S.score || .5)), tip: S.lock?.film || (keep.mean < .2 ? 'nacht' : person ? 'pfirsich' : bluish(keep) ? 'kueste' : 'honig'), look: { ...LOOK0, seed: 1 + Math.floor(Math.random() * 90) } };
-    await hooks.shot?.(shot, FC, S.still);
-  } catch (e) { console.warn('Aufnahme', e); say('Das ging schief.', 'Versuch es noch mal', 1500); }
-  finally { S.busy = false; $('shutter').classList.remove('busy'); }
+    if (SHARP && !S.noPhoto && S.track) try {
+      const ic = new ImageCapture(S.track), cap = await Promise.race([ic.getPhotoCapabilities().catch(() => null), wait(600)]), o = { imageWidth: Math.min(4032, cap?.imageWidth?.max || 4032), imageHeight: Math.min(3024, cap?.imageHeight?.max || 3024) }, late = ms => wait(ms).then(() => { throw new Error('zu langsam'); });
+      const blob = await Promise.race([ic.takePhoto({ ...o, fillLightMode: flash && !S.front ? 'flash' : 'off' }).catch(() => ic.takePhoto()), late(4500)]), u = URL.createObjectURL(blob), i = new Image(); i.src = u;
+      try { await i.decode(); if (Math.abs(i.naturalWidth / i.naturalHeight / As() - 1) > .03) throw new Error('anderes Format'); shrink(i, i.naturalWidth, i.naturalHeight); } finally { URL.revokeObjectURL(u); } return;
+    } catch (e) { console.warn('Foto, nehme das Livebild', e); S.noPhoto = true; }
+    if (flash && S.torch && !S.front) { S.lamp = true; await S.track.applyConstraints({ ...S.base, advanced: [{ torch: true, ...(S.hw ? { zoom: S.z } : {}) }] }).catch(() => { }); await wait(420); }
+    let best = -1, prev = null; for (let i = 0; i < (S.still ? 1 : 3); i++) { if (i) await wait(60); eyes.grab(S.src, S.sw, S.sh); const st = eyes.stats(prev); prev = st; let q = st.sharp; if (S.faces.length) { const f = eyes.detectFaces() || []; if (f.length) q *= 1.6 - Math.max(...f.map(v => v.blink)); } if (q > best) { best = q; shrink(S.src, S.sw, S.sh); } }
+    if (S.lamp) { S.lamp = false; S.track?.applyConstraints({ ...S.base, advanced: [{ torch: false, ...(S.hw ? { zoom: S.z } : {}) }] }).catch(() => { }); }
+  } finally { $('blink').classList.remove('light'); }
 }
+// Welcher Look passt? Nach Rubrik des Motivs und Licht
+const tip = (j, st) => { const r = j?.word.r, blue = st && bluish(st); return st && st.mean < .17 ? 'nacht' : r === 4 ? 'pfirsich' : r === 6 ? 'honig' : r === 7 ? 'ahorn' : r === 3 ? 'daemmer' : r <= 1 ? blue ? 'kueste' : 'daemmer' : r === 2 ? 'linde' : 'honig'; };
 function bluish(st) { let b = 0, n = 0; for (let i = 0; i < st.rgba.length; i += 400) { if (st.rgba[i + 2] > st.rgba[i] * 1.12) b++; n++; } return b / n > .4; }
+// Dunkle Ausschnitte etwas heben, Nacht bleibt Nacht
+const light = m => { const v = m < .17 ? .08 : limit(Math.log2(.45 / m) * .34, -.12, .3); return Math.abs(v) < .05 ? 0 : Math.round(v * 100) / 100; };
+async function capture(auto) {
+  if (S.busy || !S.on) return; S.busy = true; const g = S.goal, j = g?.now || g?.j || S.judge, ready = S.phase === 'bereit'; S.judge = null; $('shutter').classList.add('busy'); click();
+  try {
+    const shot = photo(), b = $('blink'); b.classList.remove('go'); void b.offsetWidth; b.classList.add('go'); hint('Hab’s.', 1100); await shot;
+    const blob = await toBlob(FC, .93), v = S.view, film = tip(j, S.st || eyesOn(S.src)), id = Date.now(); eyes.grab(snapshot(320), 3, 4); const mean = eyes.stats(null).mean; if (j?.f) S.taken = [...S.taken.slice(-11), j.f];
+    const s = { id: id + '-' + Math.random().toString(36).slice(2, 6), ts: id, blob, w: FC.width, h: FC.height, crop: clampCrop({ ...v }), rot: 0, flip: S.front && set.mirror, label: ready && g ? g.name.replace(/^(Der|Die|Das) /, '') : j ? j.word.n : 'Foto', auto, score: Math.round(100 * (j?.score || .5)), tip: film, look: { ...LOOK0, seed: 1 + Math.floor(Math.random() * 90), date: set.date, ...(set.look ? { film, frame: 'buetten', exp: light(mean) } : {}) } };
+    S.busy = false; $('shutter').classList.remove('busy'); const edit = S.still || (set.edit && !auto); await hooks.shot(s, FC, edit); if (edit) return;
+  } catch (e) { console.warn('Aufnahme', e); hint('Das ging schief. Versuch es noch mal.', 2000); }
+  S.busy = false; $('shutter').classList.remove('busy'); if (!S.on) return;
+  S.run++; phase(set.auto || set.find ? 'suche' : 'still'); hint('Hab’s.', 900); const my = S.run; await zoomTo(home(), 420); if (my === S.run && S.on && (set.auto || set.find)) scan();
+}
 
-/* ---------- Motiv wählen, Rahmen zeichnen, Ideen übernehmen ---------- */
-function dropUi() { const b = $('drop'); b.hidden = !(S.pick || S.lock); b.textContent = S.lock ? (S.lock.own ? 'Rahmen lösen' : 'Idee verwerfen') : 'Motiv lösen'; $('ref').hidden = !S.lock?.thumb; }
-export function release() { S.pick = S.lock = null; S.settled = 0; dropUi(); }
-function aspectBox(a, b) { const cx = (a.x + b.x) / 2, cy = (a.y + b.y) / 2, f = cropSize(As(), Ao(), 1), s = Math.min(1, Math.max(.3, Math.abs(a.x - b.x) / f.w, Math.abs(a.y - b.y) / f.h)), z = cropSize(As(), Ao(), s); return clampCrop({ x: cx - z.w / 2, y: cy - z.h / 2, ...z }); }
-// Ausschnitt einer Idee im aktuellen Bild wiederfinden (das Handy hat sich inzwischen bewegt)
-function hunt(st) {
-  const L = S.lock, t = L.probe; if (!t || tick % 2) return; let best = { c: 1e9 };
-  for (const z of [.72, .85, 1, 1.18, 1.38]) { const w = L.crop.w * z, h = L.crop.h * z; for (let y = -.25 * h; y <= 1 - .75 * h; y += .03) for (let x = -.25 * w; x <= 1 - .75 * w; x += .04) { const s = t.sample(st, { x, y, w, h }); let c = 0; for (let i = 0; i < s.length; i += 5) c += Math.abs(s[i] - t.t[i]); c /= s.length / 5; if (c < best.c) best = { c, b: { x, y, w, h } }; } }
-  const B = best.b; if (!B) return; // grob gefunden, jetzt genau nachsehen
-  for (const z of [.9, .95, 1, 1.05, 1.1]) for (let j = -3; j <= 3; j++) for (let i = -3; i <= 3; i++) { const w = B.w * z, h = B.h * z, b = { x: B.x + (B.w - w) / 2 + i / st.w, y: B.y + (B.h - h) / 2 + j / st.h, w, h }, s = t.sample(st, b); let c = 0; for (let n = 0; n < s.length; n += 2) c += Math.abs(s[n] - t.t[n]); c /= s.length / 2; if (c < (best.fine ?? 1e9)) { best.fine = c; best.b = b; } }
-  if (best.fine < .095) { L.tracker = new Tracker(st, best.b); L.tracker.t = t.t.slice(); S.settled = 0; }
+/* ---------- Töne und Wasserwaage ---------- */
+let ac = null; const tone = (f, ms, v) => { if (!set.sound || !ac) return; const o = ac.createOscillator(), g = ac.createGain(), t = ac.currentTime; o.frequency.value = f; g.gain.setValueAtTime(v, t); g.gain.exponentialRampToValueAtTime(.0001, t + ms / 1000); o.connect(g).connect(ac.destination); o.start(t); o.stop(t + ms / 1000); };
+const click = () => { tone(1900, 40, .25); setTimeout(() => tone(900, 50, .2), 55); }, ping = () => tone(1320, 220, .16);
+let levelOn = false;
+async function level() { // braucht auf dem iPhone eine Erlaubnis, die nur nach einem Tippen gefragt werden darf
+  if (levelOn || !set.level || typeof DeviceMotionEvent === 'undefined') return; levelOn = true;
+  try { if (DeviceMotionEvent.requestPermission && await DeviceMotionEvent.requestPermission() !== 'granted') { setting('level', false); levelOn = false; return; } } catch { levelOn = false; return; }
+  let a = 0; addEventListener('devicemotion', e => {
+    const g = e.accelerationIncludingGravity, L = $('level'); if (!g || g.x == null || $('cam').hidden) return; const s = g.y < 0 ? 1 : -1, flat = Math.hypot(g.x, g.y) < 3.2; L.hidden = !set.level || flat; if (L.hidden) return;
+    let r = Math.atan2(g.x * s, -g.y * s) * 180 / Math.PI; r = ((r + 45) % 90 + 90) % 90 - 45; a += (r - a) * .25; const even = Math.abs(a) < 1; L.classList.toggle('even', even); L.style.setProperty('--r', (even ? 0 : -a) + 'deg');
+  });
 }
-export function adopt(idea, snap, thumb) {
-  release(); if (idea.pose && S.mode === 'pose') choosePose(byId(idea.pose));
-  const probe = new Tracker(snap, idea.crop); S.lock = { title: idea.title, say: idea.say, film: idea.film, crop: idea.crop, probe, hunt: true, thumb: !!thumb };
-  if (S.still) { S.lock.tracker = probe; S.lock.thumb = false; }
-  if (thumb) { const c = $('ref').querySelector('canvas'); c.width = thumb.width; c.height = thumb.height; c.getContext('2d').drawImage(thumb, 0, 0); }
-  if (S.mode !== 'auto') setMode('auto', true); dropUi(); say(idea.say || idea.title, idea.title, 1800);
+function applySettings(k) {
+  $('raster').hidden = !set.grid; if (!set.level) $('level').hidden = true; $('flash').setAttribute('aria-pressed', set.flash); open();
+  if (k === 'level' && set.level) level(); if (k === 'sound' && set.sound) { ac ??= new (window.AudioContext || window.webkitAudioContext)(); ac.resume?.(); ping(); }
+  if ((k === 'auto' || k === 'find') && set[k]) S.pending = true;
 }
-export function snapshot(max = 1024) { if (!S.on) return null; const k = Math.min(1, max / Math.max(S.sw, S.sh)), c = document.createElement('canvas'); c.width = Math.round(S.sw * k); c.height = Math.round(S.sh * k); c.getContext('2d').drawImage(S.src, 0, 0, c.width, c.height); eyes.grab(S.src, S.sw, S.sh); return { canvas: c, st: eyes.stats(null), As: As(), Ao: Ao(), ratio: S.ratio, local: S.prop?.ideas || [] }; }
+// Nach dem Schließen der Einstellungen gleich loslegen, wenn das eingeschaltet wurde
+export function resume() { if (S.pending && S.on && !S.still && S.phase === 'still' && !S.intro) scan(); S.pending = false; }
+export function flip() { S.front = !S.front; start(); }
+export function ratio(r) { S.ratio = r; pref.set('ratio', r); showRatio(); if (S.src && S.on) { manual(); S.view = fullView(); layout(); setView(fullView()); if (S.hw) S.z = S.track.getSettings?.().zoom ?? S.z; zoomUi(); if (S.still) scan(); } else layout(); }
+function showRatio() { const b = $('ratio'); b.querySelector('span').textContent = S.ratio; b.style.setProperty('--w', Math.round(18 * Math.min(1, Ao())) + 'px'); b.style.setProperty('--h', Math.round(18 / Math.max(1, Ao())) + 'px'); }
 
 /* ---------- Bedienung ---------- */
-function setMode(m, keep) {
-  S.mode = m; document.querySelectorAll('[data-mode]').forEach(b => b.setAttribute('aria-selected', b.dataset.mode === m)); $('posebar').hidden = m !== 'pose'; if (!keep) release();
-  S.target = null; S.settled = S.arm = S.match = 0; S.zoom = 1; $('tag').hidden = true; if (m === 'pose') { loadModels(); $('posebar').querySelector('[aria-pressed=true]')?.scrollIntoView({ inline: 'center', block: 'nearest' }); }
-  layout(); if (S.src) setView(fullView()); zoomUi(); overlay(null);
-}
-function choosePose(p) { if (S.pose === p) S.flipPose = !S.flipPose; else { S.pose = p; S.flipPose = false; } pref.set('pose', p.id); S.match = 0; S.last = null; $('posebar').querySelectorAll('button').forEach(b => b.setAttribute('aria-pressed', b.dataset.p === p.id)); say(p.name + '.', p.tip, 2200); }
-function zoomUi() {
-  const z = $('zoom'); z.replaceChildren(); if (S.mode !== 'frei' || S.still && false) return;
-  const L = [...(S.wide || S.lens ? [['wide', '0,5']] : []), [1, '1×'], [2, '2×'], [3, '3×']];
-  for (const [v, t] of L) { const b = document.createElement('button'); b.textContent = t; b.setAttribute('aria-pressed', v === 'wide' ? !!S.lens : !S.lens && Math.abs(S.zoom - v) < .05); b.onclick = () => { if (v === 'wide') { S.lens = S.wide; S.zoomNext = 1; start().then(() => setMode('frei')); } else if (S.lens) { S.lens = null; start().then(() => { setMode('frei'); setZoom(v); }); } else setZoom(v); }; z.append(b); }
-}
-function setZoom(v, glide = true) { S.zoom = Math.min(5, Math.max(1, v)); const c = cropSize(As(), Ao(), 1 / S.zoom), o = S.view; setView(clampCrop({ x: glide ? (1 - c.w) / 2 : o.x + (o.w - c.w) / 2, y: glide ? (1 - c.h) / 2 : o.y + (o.h - c.h) / 2, ...c }), glide); const z = $('zoom'); [...z.children].forEach(b => b.setAttribute('aria-pressed', !S.lens && Math.abs(parseFloat(b.textContent.replace(',', '.')) - S.zoom) < .05)); $('sub').textContent = S.zoom.toFixed(1).replace('.', ',') + '×'; }
-
 function gestures() {
-  const st = $('stage'), P = new Map(); let from = null, pinch = 0, z0 = 1, drawing = false;
-  const at = e => { const r = st.getBoundingClientRect(); return { x: e.clientX - r.left, y: e.clientY - r.top }; }, dr = $('draw');
-  st.addEventListener('pointerdown', e => { if (e.target.closest('button')) return; try { st.setPointerCapture(e.pointerId); } catch { } P.set(e.pointerId, at(e)); if (P.size === 1) { from = at(e); drawing = false; } else if (P.size === 2) { const [a, b] = [...P.values()]; pinch = Math.hypot(a.x - b.x, a.y - b.y); from = null; dr.hidden = true; if (S.mode !== 'frei') { const v = fullView().w / S.view.w, view = S.view; setMode('frei'); S.zoom = v; setView(view, false); } z0 = S.zoom; } });
-  st.addEventListener('pointermove', e => { if (!P.has(e.pointerId)) return; const p = at(e); P.set(e.pointerId, p); if (P.size === 2 && pinch) { const [a, b] = [...P.values()]; setZoom(z0 * Math.hypot(a.x - b.x, a.y - b.y) / pinch, false); } else if (from && S.mode !== 'pose') { if (Math.hypot(p.x - from.x, p.y - from.y) > 24) drawing = true; if (drawing) Object.assign(dr.style, { left: Math.min(p.x, from.x) + 'px', top: Math.min(p.y, from.y) + 'px', width: Math.abs(p.x - from.x) + 'px', height: Math.abs(p.y - from.y) + 'px' }); dr.hidden = !drawing; } });
-  const end = e => {
-    const p = P.get(e.pointerId); P.delete(e.pointerId); if (P.size < 2) pinch = 0; if (!from || !p || e.type === 'pointercancel') { from = null; dr.hidden = true; return; }
-    const a = fromStage(from.x, from.y), b = fromStage(p.x, p.y); from = null; dr.hidden = true; if (S.mode === 'pose' || !S.st) return;
-    if (drawing) { release(); const c = aspectBox(a, b); S.lock = { own: true, title: 'Dein Rahmen', crop: c, tracker: new Tracker(S.st, c) }; if (S.mode !== 'auto') setMode('auto', true); say('Dein Rahmen.', 'Ich halte ihn fest', 1400); }
-    else if (S.mode === 'frei' && S.target && b.x > S.target.x && b.x < S.target.x + S.target.w && b.y > S.target.y && b.y < S.target.y + S.target.h && iou(S.view, S.target) < .8) { S.zoom = fullView().w / S.target.w; setView({ ...S.target }); return; }
-    else { S.lock = null; const hit = [...S.faces.map(f => f.box), ...S.objects.map(o => o.box)].filter(q => b.x > q.x && b.x < q.x + q.w && b.y > q.y && b.y < q.y + q.h).sort((m, n) => m.w * m.h - n.w * n.h)[0], w = .2; S.pick = new Tracker(S.st, hit || { x: b.x - w / 2, y: b.y - w / 2 * As(), w, h: w * As() }); S.target = null; say('Darum geht’s.', 'Dein Motiv', 1100); }
-    S.settled = 0; S.last = null; dropUi();
-  };
+  const st = $('stage'), P = new Map(); let from = null, pinch = 0, z0 = 1, last = 0;
+  const at = e => { const r = st.getBoundingClientRect(); return { x: e.clientX - r.left, y: e.clientY - r.top }; };
+  st.addEventListener('pointerdown', e => { if (e.target.closest('button') || S.intro || !S.on) return; try { st.setPointerCapture(e.pointerId); } catch { } P.set(e.pointerId, at(e)); if (P.size === 1) from = { ...at(e), t: now() }; else if (P.size === 2) { const [a, b] = [...P.values()]; pinch = Math.hypot(a.x - b.x, a.y - b.y); z0 = total(); from = null; manual(); } });
+  st.addEventListener('pointermove', e => { if (!P.has(e.pointerId)) return; P.set(e.pointerId, at(e)); if (P.size === 2 && pinch && now() - last > 45) { last = now(); const [a, b] = [...P.values()]; zoomTo(limit(z0 * Math.hypot(a.x - b.x, a.y - b.y) / pinch, S.hw ? S.zmin : 1, S.hw ? S.zmax : 6), 0); } });
+  const end = e => { const p = P.get(e.pointerId); P.delete(e.pointerId); if (P.size < 2) pinch = 0; if (!from || !p || e.type === 'pointercancel') { from = null; return; } const tapped = Math.hypot(p.x - from.x, p.y - from.y) < 12 && now() - from.t < 500; from = null; if (tapped && !S.busy) { const x = p.x / S.W; scan({ x: S.front ? 1 - x : x, y: p.y / S.H }); } };
   st.addEventListener('pointerup', end); st.addEventListener('pointercancel', end);
 }
+function glowMask() { // weicher Ring am Bildschirmrand, einmal gezeichnet
+  const W = innerWidth, H = innerHeight, k = .5, c = document.createElement('canvas'), x = c.getContext('2d'); c.width = W * k; c.height = H * k; x.scale(k, k); const r = Math.min(56, W * .14);
+  x.fillStyle = '#000'; x.fillRect(0, 0, W, H); x.globalCompositeOperation = 'destination-out'; for (let i = 0; i < 12; i++) { const d = 3 + i * 1.5; x.globalAlpha = .28; x.beginPath(); x.roundRect(d, d, W - 2 * d, H - 2 * d, Math.max(8, r - d * .4)); x.fill(); }
+  $('glow').style.setProperty('--m', `url(${c.toDataURL()})`);
+}
 export function init(h) {
-  hooks = h; gestures(); new ResizeObserver(layout).observe(document.querySelector('.room'));
-  const bar = $('posebar'); POSES.forEach((p, i) => { if (!i || POSES[i - 1].group !== p.group) { const s = document.createElement('span'); s.textContent = GROUPS[p.group]; bar.append(s); } const b = document.createElement('button'), c = document.createElement('canvas'); c.width = 100; c.height = 140; drawPose(c.getContext('2d'), p, { x: 6, y: 6, w: 88, h: 128 }); b.append(c); b.dataset.p = p.id; b.setAttribute('aria-label', p.name); b.setAttribute('aria-pressed', p === S.pose); b.onclick = () => { choosePose(p); b.scrollIntoView({ inline: 'center', block: 'nearest', behavior: 'smooth' }); }; bar.append(b); });
-  document.querySelectorAll('[data-mode]').forEach(b => b.onclick = () => setMode(b.dataset.mode));
-  const ratio = $('ratio'); if (!LIVE.includes(S.ratio)) S.ratio = '3:4'; ratio.textContent = S.ratio; ratio.onclick = () => { S.ratio = LIVE[(LIVE.indexOf(S.ratio) + 1) % LIVE.length]; ratio.textContent = S.ratio; pref.set('ratio', S.ratio); S.target = null; S.settled = 0; if (S.lock) release(); if (S.src) { S.view = fullView(); layout(); setView(fullView(), false); } };
-  const au = $('selfie'); au.setAttribute('aria-pressed', S.auto); au.onclick = () => { S.auto = !S.auto; S.last = null; au.setAttribute('aria-pressed', S.auto); pref.set('auto', S.auto); };
-  $('flip').onclick = () => { S.front = !S.front; S.lens = null; start(); };
-  $('torch').onclick = e => { const b = e.currentTarget, on = b.getAttribute('aria-pressed') !== 'true'; S.stream?.getVideoTracks()[0].applyConstraints({ advanced: [{ torch: on }] }).then(() => b.setAttribute('aria-pressed', on)).catch(() => { b.hidden = true; }); };
-  $('shutter').onclick = () => capture(false); $('drop').onclick = release; $('ncRetry').onclick = () => start();
-  document.addEventListener('visibilitychange', () => { if (!document.hidden && S.on && !S.still && S.stream && S.stream.getVideoTracks()[0]?.readyState === 'ended') start(); else if (!document.hidden && S.on && !S.still) $('video').play().catch(() => { }); });
+  hooks = h; if (!LIVE.includes(S.ratio)) S.ratio = '3:4'; showRatio(); gestures(); new ResizeObserver(layout).observe(document.querySelector('.room')); glowMask(); addEventListener('resize', glowMask); applySettings();
+  S.intro = !pref.get('intro', false); $('intro').hidden = !S.intro;
+  $('letsgo').onclick = () => { S.intro = false; pref.set('intro', true); $('intro').hidden = true; level(); phase(S.phase); if ((set.find || set.auto) && S.on) scan(); };
+  $('scan').onclick = () => { level(); if (S.phase === 'still') { if (!auge.ready) models(); scan(); } else if (S.phase === 'bereit') { if (S.still) scan(); else { S.back = home(); retreat(); } } else { manual(); if (!S.still && Math.abs(total() - home()) > .05 && S.phase === 'still' && S.back) zoomTo(S.back, 300); } };
+  $('shutter').onclick = press; $('ncRetry').onclick = () => start();
+  $('flash').onclick = () => { if (!set.flash && !S.still && !S.front && !S.torch && !SHARP) return hint('Dieses Gerät gibt den Blitz hier nicht frei.', 2000); setting('flash', !set.flash); hint(set.flash ? 'Blitz an.' : 'Blitz aus.', 900); };
+  document.addEventListener('visibilitychange', () => { if (document.hidden || !S.on || S.still) return; if (S.track?.readyState === 'ended') start(); else $('video').play().catch(() => { }); });
 }

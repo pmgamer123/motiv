@@ -1,8 +1,10 @@
-// Dunkelkammer: Filme, Licht, Spuren und Rahmen. Entwickelt wird auf der Grafikkarte (WebGL 2).
+// Looks, Regler, Effekte und Rahmen. Entwickelt wird auf der Grafikkarte (WebGL 2).
 const F = (id, name, iso, note, o) => ({ id, name, iso, note, con: 0, fade: 0, sat: 1, warm: 0, tint: 0, sh: [0, 0, 0], hi: [0, 0, 0], bw: 0, grain: 0, hal: 0, vig: 0, dust: 0, ...o });
 export const FILMS = [
   F('natur', 'Natur', '', 'Wie gesehen', {}),
   F('kueste', 'Küste', 200, 'Klare Luft, tiefes Blau', { con: .12, sat: 1.1, warm: -.05, sh: [-.03, .0, .05], hi: [.03, .02, -.02], grain: .14, hal: .1 }),
+  F('hafen', 'Hafen', 200, 'Gedämpft, Petrol in den Schatten', { con: .05, sat: .84, warm: -.06, tint: -.02, sh: [-.03, .02, .035], hi: [.03, .015, -.01], fade: .14, grain: .16, vig: .1 }),
+  F('daemmer', 'Dämmerung', 400, 'Warmes Orange, kühler Himmel', { con: .07, sat: 1.04, warm: .03, tint: .02, sh: [.022, .006, -.006], hi: [-.008, .0, .024], fade: .13, grain: .1, vig: .08 }),
   F('honig', 'Honig', 400, 'Warme Haut, goldener Rand', { con: .06, sat: 1.02, warm: .2, tint: .03, sh: [.03, .005, -.02], hi: [.05, .02, -.05], fade: .12, grain: .24, hal: .22, vig: .12 }),
   F('pfirsich', 'Pfirsich', 160, 'Weich, hell, für Porträts', { con: -.08, sat: .92, warm: .09, tint: .05, sh: [.03, .01, .03], hi: [.03, .01, .0], fade: .2, grain: .12, hal: .16 }),
   F('ahorn', 'Ahorn', 64, 'Sattes Rot, harte Schatten', { con: .24, sat: 1.24, warm: .08, sh: [-.01, -.02, -.01], hi: [.04, .01, -.04], grain: .1, vig: .2 }),
@@ -15,17 +17,22 @@ export const FILMS = [
 export const film = id => FILMS.find(f => f.id === id) || FILMS[0];
 export const LOOK0 = { film: 'natur', str: 1, exp: 0, con: 0, hi: 0, lo: 0, warm: 0, tint: 0, sat: 0, grain: 0, leak: 0, dust: 0, hal: 0, vig: 0, fade: 0, frame: 'keiner', text: '', date: false, seed: 1 };
 export const SLIDERS = {
-  licht: [['exp', 'Belichtung', -1, 1], ['con', 'Kontrast', -1, 1], ['hi', 'Lichter', -1, 1], ['lo', 'Schatten', -1, 1], ['warm', 'Wärme', -1, 1], ['tint', 'Tönung', -1, 1], ['sat', 'Sättigung', -1, 1]],
-  spuren: [['grain', 'Korn', 0, 1], ['leak', 'Lichtleck', 0, 1], ['hal', 'Glühen', 0, 1], ['dust', 'Staub', 0, 1], ['fade', 'Verblassen', 0, 1], ['vig', 'Vignette', 0, 1]],
+  anpassen: [['str', 'Look-Stärke', 0, 1], ['exp', 'Belichtung', -1, 1], ['con', 'Kontrast', -1, 1], ['hi', 'Lichter', -1, 1], ['lo', 'Schatten', -1, 1], ['warm', 'Wärme', -1, 1], ['tint', 'Tönung', -1, 1], ['sat', 'Sättigung', -1, 1], ['fade', 'Verblassen', 0, 1]],
+  effekte: [['grain', 'Korn', 0, 1], ['leak', 'Lichtleck', 0, 1], ['hal', 'Glühen', 0, 1], ['dust', 'Staub', 0, 1], ['vig', 'Vignette', 0, 1]],
 };
-export const FRAMES = [['keiner', 'Keiner'], ['weiss', 'Weiß'], ['sofort', 'Sofortbild'], ['negativ', 'Negativ'], ['streifen', 'Filmstreifen']];
+// Jeder Look steckt schon in den Reglern: Ein Regler zeigt Look plus eigene Änderung, gespeichert wird nur die Änderung.
+const PART = { con: .8, warm: .6, tint: .8, fade: 1, grain: 1, hal: 1, dust: 1, vig: 1 }, cap = (v, a, b) => Math.min(b, Math.max(a, v));
+const ofLook = (k, id) => id in PART ? film(k.film)[id] * k.str / PART[id] : 0, lookSat = k => 1 + (film(k.film).sat - 1) * k.str;
+export const read = (k, [id, , a, b]) => cap(id === 'sat' ? (1 + k.sat) * lookSat(k) - 1 : k[id] + ofLook(k, id), a, b);
+export const write = (k, [id], v) => { k[id] = id === 'sat' ? (1 + v) / lookSat(k) - 1 : v - ofLook(k, id); };
+export const FRAMES = [['keiner', 'Keiner'], ['buetten', 'Büttenrand'], ['weiss', 'Weiß'], ['sofort', 'Sofortbild'], ['negativ', 'Negativ'], ['streifen', 'Filmstreifen']];
 
 const VS = `#version 300 es
 in vec2 p; out vec2 v; void main(){ v=p*.5+.5; v.y=1.-v.y; gl_Position=vec4(p,0,1); }`;
 const FS = `#version 300 es
 precision highp float; in vec2 v; out vec4 o; uniform sampler2D T;
 uniform vec4 crop; uniform vec2 src, res; uniform float rot, flip;
-uniform float exp_, con, hiA, loA, warm, tint, sat, grain, leak, dust, hal, vig, fade, bw, seed, dev;
+uniform float exp_, con, hiA, loA, warm, tint, sat, grain, leak, dust, hal, vig, fade, bw, seed;
 uniform vec3 sh, hi;
 float h1(vec2 p){ p=fract(p*vec2(123.34,456.21)+seed*.137); p+=dot(p,p+45.32); return fract(p.x*p.y); }
 float vn(vec2 p){ vec2 i=floor(p),f=fract(p); f=f*f*(3.-2.*f); return mix(mix(h1(i),h1(i+vec2(1,0)),f.x),mix(h1(i+vec2(0,1)),h1(i+vec2(1,1)),f.x),f.y); }
@@ -59,7 +66,6 @@ void main(){
   if(dust>.001){ float d=0.; for(int i=0;i<3;i++){ float s=18.+float(i)*26.; vec2 g=u*s, id=floor(g); float r=h1(id+float(i)*7.3); if(r>1.-dust*.11){ vec2 f=fract(g)-.5-(vec2(h1(id+1.7),h1(id+4.1))-.5)*.6; float an=r*90.; f=mat2(cos(an),-sin(an),sin(an),cos(an))*f; f.x*=r>1.-dust*.03?.25:1.; d=max(d,smoothstep(.07,.02,length(f+vec2(0.,f.x*f.x*2.)))); } }
     float sx=h1(vec2(floor(u.x*140.),3.)); float ln=step(1.-dust*.012,sx)*smoothstep(.5,.15,abs(fract(u.x*140.)-.5))*step(.35,vn(vec2(sx*99.,u.y*5.))); c=mix(c,vec3(.93,.9,.84),clamp(d*.85+ln*.3,0.,1.)); }
   if(grain>.001){ vec2 g=u*1150.; float n=(vn(g)+vn(g*1.9+31.)*.7+h1(floor(g*1.3))*.5)/2.2-.5; float yy=lum(clamp(c,0.,1.)); c+=n*grain*.36*(.35+1.*(1.-abs(yy*2.-1.)))*mix(vec3(1.),vec3(1.05,.95,1.1),1.-bw); }
-  if(dev<1.){ float t=dev, a=smoothstep(.0,.9,t+(vn(v*4.)-.5)*.25*(1.-t)); float y2=lum(clamp(c,0.,1.)); vec3 base=mix(vec3(.2,.17,.13),vec3(.62,.55,.42),t); c=mix(base,mix(vec3(y2)*vec3(1.05,.95,.8),c,smoothstep(.35,1.,t)),a); }
   o=vec4(clamp(c,0.,1.),1.);
 }`;
 
@@ -84,7 +90,7 @@ export class Lab {
     this.w = w; this.h = h;
   }
   // shot: {crop, rot, flip, look}; long: lange Kante in Pixeln
-  render(shot, long, dev = 1) {
+  render(shot, long) {
     const { gl, u } = this, c = shot.crop, k = shot.look, f = film(k.film), s = k.str;
     const pw = c.w * this.w, ph = c.h * this.h, q = Math.min(1, long / Math.max(pw, ph));
     const W = Math.max(2, Math.round(pw * q)), H = Math.max(2, Math.round(ph * q));
@@ -94,8 +100,8 @@ export class Lab {
     const n = (a, v) => gl.uniform1f(u[a], v);
     n('rot', (shot.rot || 0) * Math.PI / 180); n('flip', shot.flip ? 1 : 0);
     n('exp_', k.exp); n('con', k.con * .8 + f.con * s); n('hiA', k.hi); n('loA', k.lo); n('warm', k.warm * .6 + f.warm * s); n('tint', k.tint * .8 + f.tint * s);
-    n('sat', Math.max(0, (1 + k.sat) * (1 + (f.sat - 1) * s))); n('bw', f.bw * s); n('grain', Math.min(1.3, k.grain + f.grain * s)); n('leak', k.leak); n('dust', Math.min(1, k.dust + f.dust * s));
-    n('hal', k.hal + f.hal * s); n('vig', k.vig + f.vig * s); n('fade', Math.min(1, k.fade + f.fade * s)); n('seed', k.seed); n('dev', dev);
+    n('sat', Math.max(0, (1 + k.sat) * (1 + (f.sat - 1) * s))); n('bw', f.bw * s); n('grain', cap(k.grain + f.grain * s, 0, 1.3)); n('leak', k.leak); n('dust', cap(k.dust + f.dust * s, 0, 1));
+    n('hal', cap(k.hal + f.hal * s, 0, 2)); n('vig', cap(k.vig + f.vig * s, 0, 2)); n('fade', cap(k.fade + f.fade * s, 0, 1)); n('seed', k.seed);
     gl.uniform3f(u.sh, ...f.sh.map(v => v * s)); gl.uniform3f(u.hi, ...f.hi.map(v => v * s));
     gl.drawArrays(gl.TRIANGLES, 0, 3); return this.cv;
   }
@@ -128,10 +134,20 @@ export function mount(img, shot, out = document.createElement('canvas')) {
     const f = film(k.film), lab = `${f.name.toUpperCase()} ${f.iso || ''}`.trim(); x.save(); x.fillStyle = '#e9a84c'; x.font = `600 ${m * .024}px Inter, sans-serif`; x.textBaseline = 'middle';
     if (upright) { x.translate(e * .13, out.height * .12); x.rotate(Math.PI / 2); } else x.translate(out.width * .08, e * .13);
     x.fillText(lab, 0, 0); x.fillText(`${(Math.round(k.seed * 7) % 36) + 1}A`, len * .5, 0); x.restore();
-  } else set(w, h);
+  } else if (k.frame === 'buetten') { ix = iy = m * .006; set(w + 2 * ix, h + 2 * iy); } else set(w, h);
   x.drawImage(img, ix, iy, w, h);
+  if (k.frame === 'buetten') deckle(x, out.width, out.height, m, k.seed);
   if (k.date) { const t = `${two(date.getDate())}.${two(date.getMonth() + 1)}. ’${two(date.getFullYear() % 100)}`; x.save(); x.font = `700 ${m * .042}px "Courier Prime", "Courier New", monospace`; x.textAlign = 'right'; x.textBaseline = 'alphabetic'; x.shadowColor = '#ff5a1f'; x.shadowBlur = m * .018; x.fillStyle = '#ffb066'; x.fillText(t, ix + w - m * .045, iy + h - m * .05); x.restore(); }
   return out;
+}
+
+// Dünner weißer Rand, innen ungleichmäßig wie handgeschöpftes Papier
+function deckle(x, W, H, m, seed) {
+  const r = i => { const v = Math.sin(i * 12.9898 + seed * 78.233) * 43758.5453; return v - Math.floor(v); }, soft = t => { const i = Math.floor(t), f = t - i, u = f * f * (3 - 2 * f); return r(i) * (1 - u) + r(i + 1) * u; };
+  const wave = (s, o) => m * (.0062 + .0024 * soft(s / (m * .045) + o * 97) + .0016 * soft(s / (m * .009) + o * 41)), st = m * .002, e = m * .0085, P = []; // e: Abstand an den Ecken
+  for (let a = e; a < W - e; a += st) P.push([a, wave(a, 1)]); for (let a = e; a < H - e; a += st) P.push([W - wave(a, 2), a]); for (let a = W - e; a > e; a -= st) P.push([a, H - wave(a, 3)]); for (let a = H - e; a > e; a -= st) P.push([wave(a, 4), a]);
+  x.save(); x.beginPath(); x.rect(0, 0, W, H); P.forEach(([a, b], i) => i ? x.lineTo(cap(a, 0, W), cap(b, 0, H)) : x.moveTo(a, b)); x.closePath();
+  x.shadowColor = '#0005'; x.shadowBlur = m * .004; x.fillStyle = '#f6f4f0'; x.fill('evenodd'); x.restore();
 }
 
 export const toBlob = (c, q = .93) => new Promise((ok, no) => c.toBlob(b => b ? ok(b) : no(new Error('blob')), 'image/jpeg', q));
