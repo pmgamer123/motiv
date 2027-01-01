@@ -1,6 +1,6 @@
 // App offline verfügbar machen. Die großen Modelle werden nach dem ersten Laden behalten.
 // VERSION bei jeder Veröffentlichung hochzählen, LIB nur bei neuen Modellen.
-const VERSION = 'motiv-v2', LIB = 'motiv-lib-2';
+const VERSION = 'motiv-v3', LIB = 'motiv-lib-2';
 const CORE = ['./', 'index.html', 'css/app.css', 'manifest.webmanifest', 'icon-180.png', 'icon-192.png', 'img/start-vorn.jpg', 'img/start-hinten.jpg',
   ...['main', 'camera', 'compose', 'vision', 'auge', 'auge-worker', 'suche', 'film', 'darkroom', 'store'].map(f => `js/${f}.js`), ...['instrument-serif', 'inter', 'courier-prime'].map(f => `fonts/${f}.woff2`)];
 self.addEventListener('install', e => { e.waitUntil(caches.open(VERSION).then(c => c.addAll(CORE.map(u => new Request(u, { cache: 'no-cache' }))))); self.skipWaiting(); });

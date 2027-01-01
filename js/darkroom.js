@@ -1,6 +1,6 @@
 // Bearbeiten: Looks, Regler, Effekte, Rahmen, Zuschnitt und Sichern.
 import { Lab, FILMS, SLIDERS, FRAMES, LOOK0, film, read, write, mount, toBlob } from './film.js';
-import { RATIOS, eyes } from './camera.js';
+import { RATIOS, eyes, lens, aura } from './camera.js';
 import { saliency, horizon } from './vision.js';
 import { cropSize } from './compose.js';
 import { auge, load as loadAuge } from './auge.js';
@@ -40,7 +40,7 @@ export async function open(s) {
   try { lab ??= new Lab(); } catch (e) { console.warn(e); $('tool').textContent = 'Dieser Browser kann Looks nicht anzeigen (kein WebGL 2).'; return; }
   document.fonts?.load('20px "Instrument Serif"'); document.fonts?.load('700 20px "Courier Prime"');
   let img; try { img = await load(s.blob); } catch { hooks.toast('Das Foto lässt sich nicht öffnen.'); return hooks.roll(); } if (my !== token) return;
-  small = shrink(img, 1800); s.w = img.naturalWidth; s.h = img.naturalHeight; lab.source(small); go('looks'); saveT = setTimeout(save, 450);
+  small = shrink(img, 1800); s.w = img.naturalWidth; s.h = img.naturalHeight; lab.source(small); aura(small, small.width, small.height); go('looks'); saveT = setTimeout(save, 450);
 }
 export async function close() { if (saveT) await save(); token++; shot = small = null; }
 
@@ -49,8 +49,9 @@ const el = (t, p = {}, ...k) => { const e = document.createElement(t); for (cons
 const seen = () => store.pref.get('tabs', ['looks']);
 function go(id) { tab = id; if (id !== 'schnitt' && !seen().includes(id)) store.pref.set('tabs', [...seen(), id]); tabs(); tool(); draw(); }
 function tabs() {
-  $('tabs').replaceChildren(...TABS.map(([id, n]) => { const b = el('button', { textContent: n, className: seen().includes(id) ? '' : 'new', onclick: () => go(id) }); b.setAttribute('role', 'tab'); b.setAttribute('aria-selected', id === tab); return b; }));
-  $('dkCut').setAttribute('aria-pressed', tab === 'schnitt'); $('coach').hidden = tab !== 'looks' || seen().includes('anpassen');
+  const T = $('tabs'); if (!T.children.length) for (const [id, n] of TABS) { const b = el('button', { textContent: n, onclick: () => go(id) }); b.setAttribute('role', 'tab'); b.dataset.t = id; T.append(b); }
+  let cur = null; T.querySelectorAll('button').forEach(b => { const on = b.dataset.t === tab; b.setAttribute('aria-selected', on); b.classList.toggle('new', !seen().includes(b.dataset.t)); if (on) cur = b; });
+  lens(T, cur); T.classList.toggle('none', !cur); $('dkCut').setAttribute('aria-pressed', tab === 'schnitt'); $('coach').hidden = tab !== 'looks' || seen().includes('anpassen');
 }
 function slider(name, min, max, val, on, text = v => String(Math.round(v * 100)).replace('-', '−')) { const out = el('output', { textContent: text(val) }), r = el('input', { type: 'range', min, max, step: max > 1 ? .1 : .01 }); r.value = val; r.setAttribute('aria-label', name); r.oninput = () => { let v = +r.value; if (min < 0 && Math.abs(v) < .035 * max) v = 0; out.textContent = text(v); on(v); }; return el('div', { className: 'slide' }, el('span', { textContent: name }), r, out); }
 const chip = (t, on, f, set) => { const b = el('button', { className: 'chip' + (set ? ' set' : ''), textContent: t, onclick: f }); b.setAttribute('aria-pressed', !!on); return b; };

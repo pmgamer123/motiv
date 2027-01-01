@@ -38,7 +38,7 @@ export async function search(view, scene, { tap, alive = () => true, min = .28, 
   const ok = c => c.j.score >= (full?.j.dull > .6 ? GOOD + .14 : GOOD) && c.j.dull < .5;
   // Beim Namen mitreden dürfen auch Ausschnitte, die dasselbe zeigen. Ein einzelner verguckt sich eher.
   const L = vocabulary(), around = seen.filter(d => d !== top && share(top.crop, d.crop) > .6 || share(d.crop, top.crop) > .8 && d !== top); let b = top.j.index, bv = 0;
-  L.forEach((w, i) => { if (w.g === 'x') return; const v = top.j.all[i] + (around.length ? around.reduce((a, d) => a + d.j.all[i], 0) / around.length : 0); if (v > bv) { bv = v; b = i; } });
+  L.forEach((w, i) => { if (w.g === 'x') return; const v = top.j.all[i] + (around.length ? 1.6 * around.reduce((a, d) => a + d.j.all[i], 0) / around.length : 0); if (v > bv) { bv = v; b = i; } });
   if (b !== top.j.index) top.j = { ...top.j, index: b, word: L[b], p: top.j.all[b], also: top.j.also === L[b] ? null : top.j.also };
   return { ...top, full, list, ok: ok(top), old: !ok(top) && ok(all[0]) };
 }

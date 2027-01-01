@@ -34,7 +34,7 @@ const onView = b => { const v = S.view, w = b.w / v.w, x = (b.x - v.x) / v.w; re
 /* ---------- Anzeige ---------- */
 function layout() {
   const room = document.querySelector('.room'), W = room.clientWidth, H = room.clientHeight; if (W < 50 || H < 50) return;
-  const w = Math.min(W, H * Ao()); S.W = Math.round(w); S.H = Math.round(w / Ao());
+  const w = Math.min(W - 16, H * Ao()); S.W = Math.round(w); S.H = Math.round(w / Ao());
   $('stage').style.width = S.W + 'px'; $('stage').style.height = S.H + 'px'; if (S.src) setView(S.view, 0);
 }
 function setView(v, ms = 0) {
@@ -55,12 +55,22 @@ function phase(p) {
 // Weißer Auslöser heißt: jetzt darfst du. Grau heißt: erst prüft das Auge.
 function open() { $('shutter').classList.toggle('free', S.phase === 'bereit' || !set.good); }
 
+/* ---------- Glas ---------- */
+// Gleitende Linse in Zoom und Reitern
+export function lens(box, b) { let l = box.querySelector('.lens'); if (!l) { l = document.createElement('i'); l.className = 'lens'; box.append(l); } if (!b?.offsetWidth) return; const v = `translateX(${b.offsetLeft}px)`; if (l.style.transform !== v || l.style.width !== b.offsetWidth + 'px') { l.style.width = b.offsetWidth + 'px'; l.style.transform = v; } }
+// Farben des Bilds weich hinter der Oberfläche. Winzige Leinwand, das kostet fast nichts.
+const au = $('aura').getContext('2d'), ap = document.createElement('canvas'); ap.width = 6; ap.height = 10;
+export function aura(src, sw, sh, k = 1) { const a = ap.getContext('2d'); a.imageSmoothingQuality = 'high'; a.drawImage(src, 0, 0, sw, sh, 0, 0, 6, 10); au.imageSmoothingQuality = 'high'; au.globalAlpha = k; au.drawImage(ap, .5, .5, 5, 9, 0, 0, 24, 48); au.globalAlpha = 1; }
+// Liegt Glas über hellem Bild, wird es dunkler getönt, damit die Schrift lesbar bleibt
+function tint(st) { const v = S.view, mean = (a, b) => { let s = 0, n = 0; for (let y = Math.floor((v.y + a * v.h) * st.h); y < (v.y + b * v.h) * st.h; y += 2) for (let x = Math.floor((v.x + v.w * .25) * st.w); x < (v.x + v.w * .75) * st.w; x += 2) { s += st.g[y * st.w + x] || 0; n++; } return s / n; }; for (const [id, a, b] of [['tag', 0, .14], ['zoom', .86, 1]]) { const e = $(id), m = mean(a, b), on = e.classList.contains('dim'); if (on ? m < .42 : m > .5) e.classList.toggle('dim', !on); } }
+
 /* ---------- Zoom ---------- */
 function zoomUi() {
   const L = S.hw ? [S.zmin < 1 ? S.zmin : null, 1, 2, 4.5, 9].filter(z => z && z <= S.zmax + .01) : [1, 2, 4.5], box = $('zoom');
-  if (box.children.length !== L.length || box.dataset.l !== L.join()) { box.dataset.l = L.join(); box.replaceChildren(...L.map(v => { const b = document.createElement('button'); b.onclick = () => { manual(); zoomTo(v, 380); }; return b; })); }
+  if (box.dataset.l !== L.join()) { box.dataset.l = L.join(); box.replaceChildren(...L.map(v => { const b = document.createElement('button'); b.onclick = () => { manual(); zoomTo(v, 380); }; return b; })); }
   const z = total(); let n = 0; L.forEach((v, i) => { if (Math.abs(Math.log(v / z)) < Math.abs(Math.log(L[n] / z))) n = i; });
   L.forEach((v, i) => { const b = box.children[i], t = mal(i === n ? z : v) + (i === n && mal(z) !== mal(v) ? '×' : 'x'); if (b.textContent !== t) b.textContent = t; b.setAttribute('aria-pressed', i === n); });
+  lens(box, box.children[n]);
 }
 async function hardware(z) {
   const light = S.lamp ? { torch: true } : {};
@@ -108,7 +118,7 @@ export function startStill(img) {
 }
 function begin(el, w, h, my) {
   Object.assign(S, { src: el, sw: w, sh: h, on: true, faces: [], sharp: 1, prev: null, last: null, hintTill: 0 }); $('cam').classList.remove('off'); $('nocam').hidden = true;
-  $('mirror').classList.toggle('on', S.front); S.view = fullView(); layout(); setView(fullView()); zoomUi(); models(); phase('still'); loop(my);
+  $('mirror').classList.toggle('on', S.front); S.view = fullView(); layout(); setView(fullView()); zoomUi(); models(); phase('still'); aura(el, w, h); tint(eyesOn(el)); loop(my);
 }
 export function stop(hide = true) { S.on = false; S.run++; zoomRun++; if (hide) gen++; S.stream?.getTracks().forEach(t => t.stop()); S.stream = S.track = null; $('video').srcObject = null; document.body.classList.remove('glow'); }
 function none(why) {
@@ -197,7 +207,7 @@ async function loop(my) {
   }
 }
 function step(dt, n) {
-  if (S.phase === 'zoom') return; eyes.grab(S.src, S.sw, S.sh); const st = eyes.stats(S.prev, dt); S.prev = S.st = st; S.steady = (S.steady ?? 1) * .6 + st.steady * .4; S.sharp = Math.max(st.sharp, S.sharp * .995);
+  if (S.phase === 'zoom') return; eyes.grab(S.src, S.sw, S.sh); const st = eyes.stats(S.prev, dt); S.prev = S.st = st; S.steady = (S.steady ?? 1) * .6 + st.steady * .4; S.sharp = Math.max(st.sharp, S.sharp * .995); if (n % 2) aura(eyes.small, eyes.small.width, eyes.small.height, .3); else if (n % 8 === 0) tint(st);
   const g = S.goal; if (!g || (S.phase !== 'ziel' && S.phase !== 'bereit')) return;
   if (!g.track.step(st)) { hint('Verloren. Ich suche neu.', 900); return S.phase === 'bereit' ? retreat() : scan(); }
   if (S.phase === 'bereit' && !S.hw && set.zoom) { const b = clampCrop(g.track.box), v = S.view; if (iou(v, b) > .5) setView({ x: v.x + (b.x - v.x) * .35, y: v.y + (b.y - v.y) * .35, w: v.w, h: v.h }); } // digital: Ausschnitt bleibt am Motiv
@@ -261,7 +271,7 @@ async function level() { // braucht auf dem iPhone eine Erlaubnis, die nur nach 
   if (levelOn || !set.level || typeof DeviceMotionEvent === 'undefined') return; levelOn = true;
   try { if (DeviceMotionEvent.requestPermission && await DeviceMotionEvent.requestPermission() !== 'granted') { setting('level', false); levelOn = false; return; } } catch { levelOn = false; return; }
   let a = 0; addEventListener('devicemotion', e => {
-    const g = e.accelerationIncludingGravity, L = $('level'); if (!g || g.x == null || $('cam').hidden) return; const s = g.y < 0 ? 1 : -1, flat = Math.hypot(g.x, g.y) < 3.2; L.hidden = !set.level || flat; if (L.hidden) return;
+    const g = e.accelerationIncludingGravity, L = $('level'); if (!g || g.x == null || $('cam').hidden) return; const k = Math.round(limit(g.x * 7, -50, 50) / 4) * 4; if (k !== S.tilt && now() - (S.tiltAt || 0) > 70) { S.tilt = k; S.tiltAt = now(); document.documentElement.style.setProperty('--tilt', k + 'deg'); } const s = g.y < 0 ? 1 : -1, flat = Math.hypot(g.x, g.y) < 3.2; L.hidden = !set.level || flat; if (L.hidden) return;
     let r = Math.atan2(g.x * s, -g.y * s) * 180 / Math.PI; r = ((r + 45) % 90 + 90) % 90 - 45; a += (r - a) * .25; const even = Math.abs(a) < 1; L.classList.toggle('even', even); L.style.setProperty('--r', (even ? 0 : -a) + 'deg');
   });
 }
