@@ -21,7 +21,7 @@ p|Eiszapfen||icicles hanging from a roof|.8
 
 # Landschaft
 p|Berge||mountains;a mountain range|1
-p|Hügel||rolling hills|.62
+p|Hügel||rolling hills|.55
 n|Tal||a valley with a village|.9
 m|Wald||a forest;trees in the woods|.85
 m|Waldweg||a path through the forest|.9
@@ -43,7 +43,7 @@ f|Düne||sand dunes|.9
 m|Felsen||a big rock formation|.75
 m|Weinberg||a vineyard|.9
 m|Teich||a pond|.75
-m|Ausblick||a scenic view from above;a panoramic view over a town|.6
+m|Ausblick||a scenic view from above;a panoramic view over a town|.5
 f|Spiegelung||a reflection in water or glass|.95
 f|Höhle||a cave|.85
 m|Steg||a wooden pier on a lake|.95

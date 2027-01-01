@@ -1,5 +1,6 @@
 // Das Auge: erkennt, was auf einem Bildausschnitt ist und ob sich ein Foto davon lohnt.
 // Alles läuft auf dem Gerät. Modell: TinyCLIP, Wortschatz: tools/worte.txt.
+import { pref } from './store.js';
 const url = p => new URL(p, document.baseURI).href;
 export const SIZE = 60.9e6; // Modell, Laufzeit und Wortschatz zusammen
 export const GOOD = .52;    // ab hier gilt ein Ausschnitt als gutes Motiv
@@ -14,17 +15,27 @@ async function bytes(path, on) {
   return new Blob(parts).arrayBuffer();
 }
 export const auge = { ready: false, failed: false };
+// Zwei Rechenkerne (das iPhone hat zwei schnelle) gibt es nur, wenn sw.js die Seite abschottet, also ab dem zweiten Start. Klappt das auf einem Gerät nicht, bleibt es bei einem.
+const cores = () => self.crossOriginIsolated && pref.get('kerne', 0) < 3 ? 2 : 1;
+async function boot(words, wasm, net, threads) {
+  worker = new Worker(url('js/auge-worker.js'), { type: 'module' });
+  worker.onmessage = ({ data: m }) => { const j = jobs.get(m.id); jobs.delete(m.id); m.err ? j?.no(new Error(m.err)) : j?.ok(m.out); };
+  worker.onerror = e => { for (const j of jobs.values()) j.no(new Error(e.message || 'Worker')); jobs.clear(); };
+  await call({ net, wasm, threads }, [net, wasm]); await call({ px: new Uint8ClampedArray(4 * 224 * 224) });
+}
 export function load(on) {
   return loading ??= (async () => {
-    worker = new Worker(url('js/auge-worker.js'), { type: 'module' });
-    worker.onmessage = ({ data: m }) => { const j = jobs.get(m.id); jobs.delete(m.id); m.err ? j?.no(new Error(m.err)) : j?.ok(m.out); };
-    worker.onerror = e => { for (const j of jobs.values()) j.no(new Error(e.message || 'Worker')); jobs.clear(); };
-    const [words, wasm, net] = await Promise.all([bytes('models/worte.json', on), bytes('vendor/ort.wasm', on), bytes('models/auge.onnx', on)]);
-    const j = JSON.parse(new TextDecoder().decode(words)), b = atob(j.base64), n = j.worte.length, v = new Float32Array((n + 1) * 512);
+    const get = on => Promise.all([bytes('models/worte.json', on), bytes('vendor/ort.wasm', on), bytes('models/auge.onnx', on)]), n = cores();
+    let [words, wasm, net] = await get(on);
+    const j = JSON.parse(new TextDecoder().decode(words)), b = atob(j.base64), N = j.worte.length, v = new Float32Array((N + 1) * 512);
     for (let i = 0; i < v.length; i++) v[i] = (b.charCodeAt(i) << 24 >> 24) * j.skala[i / 512 | 0];
-    W = { list: j.worte, n, v };
-    await call({ net, wasm }, [net, wasm]);
-    return auge.ready = true;
+    W = { list: j.worte, n: N, v };
+    if (n > 1) { // Der Zähler fällt erst zurück, wenn es geklappt hat. Bricht es dreimal nacheinander ab, versucht sie es nicht mehr.
+      pref.set('kerne', pref.get('kerne', 0) + 1);
+      try { await Promise.race([boot(words, wasm, net, n), new Promise((_, no) => setTimeout(() => no(new Error('zu langsam')), 9000))]); pref.set('kerne', 0); auge.cores = n; return auge.ready = true; }
+      catch (e) { console.warn('Auge mit ' + n + ' Kernen', e); worker.terminate(); jobs.clear(); pref.set('kerne', 3); [words, wasm, net] = await get(); }
+    }
+    await boot(words, wasm, net, 1); auge.cores = 1; return auge.ready = true;
   })().catch(e => { console.warn('Auge', e); auge.failed = true; loading = null; return false; });
 }
 

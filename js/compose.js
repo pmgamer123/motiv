@@ -179,9 +179,9 @@ export function rate(c, { faces = [], objects = [], sal: S, horizon, st }) {
   if (st) v -= Math.max(0, .5 - detail(st, c)) * .9; // fast nur leerer Himmel oder leere Wand
   return clamp(v, 0, 1);
 }
-// Anteil der Fläche, auf der überhaupt etwas zu sehen ist
-function detail(st, c) {
-  const { g, w, h } = st, e = st.edge ??= g.map((v, i) => (i + 1) % w && i + w < g.length ? +(Math.abs(v - g[i + 1]) + Math.abs(v - g[i + w]) > .035) : 0); let n = 0, k = 0;
+// Anteil der Fläche, auf der überhaupt etwas zu sehen ist. Mit .08 zählen nur harte Kanten, also Häuser, aber keine Wolken
+export function detail(st, c, min = .035) {
+  const { g, w, h } = st, e = (st.edge ??= {})[min] ??= g.map((v, i) => (i + 1) % w && i + w < g.length ? +(Math.abs(v - g[i + 1]) + Math.abs(v - g[i + w]) > min) : 0); let n = 0, k = 0;
   for (let y = Math.floor(c.y * h); y < (c.y + c.h) * h; y++) for (let x = Math.floor(c.x * w); x < (c.x + c.w) * w; x++) { n++; k += e[y * w + x] || 0; } return n ? k / n : 0;
 }
 const near3 = h => Math.min(Math.abs(h - 1 / 3), Math.abs(h - 2 / 3));

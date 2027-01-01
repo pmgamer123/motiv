@@ -5,7 +5,7 @@ let net = null;
 self.onmessage = async ({ data: m }) => {
   try {
     if (m.net) {
-      ort.env.wasm.numThreads = 1; ort.env.wasm.wasmBinary = m.wasm; ort.env.logLevel = 'error';
+      ort.env.wasm.numThreads = m.threads; ort.env.wasm.wasmBinary = m.wasm; ort.env.logLevel = 'error';
       net = await ort.InferenceSession.create(new Uint8Array(m.net), { executionProviders: ['wasm'] });
       return self.postMessage({ id: m.id, out: true });
     }

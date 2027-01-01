@@ -1,6 +1,6 @@
 // Sehen: Modelle laden (laufen komplett im Browser) und das Kamerabild analysieren.
 const DE = { person: 'Person', bicycle: 'Fahrrad', car: 'Auto', motorcycle: 'Motorrad', airplane: 'Flugzeug', bus: 'Bus', train: 'Zug', truck: 'Laster', boat: 'Boot', 'traffic light': 'Ampel', 'fire hydrant': 'Hydrant', 'stop sign': 'Stoppschild', bench: 'Bank', bird: 'Vogel', cat: 'Katze', dog: 'Hund', horse: 'Pferd', sheep: 'Schaf', cow: 'Kuh', elephant: 'Elefant', bear: 'Bär', zebra: 'Zebra', giraffe: 'Giraffe', backpack: 'Rucksack', umbrella: 'Schirm', handbag: 'Tasche', tie: 'Krawatte', suitcase: 'Koffer', frisbee: 'Frisbee', skis: 'Ski', snowboard: 'Snowboard', 'sports ball': 'Ball', kite: 'Drachen', skateboard: 'Skateboard', surfboard: 'Surfbrett', bottle: 'Flasche', 'wine glass': 'Weinglas', cup: 'Tasse', fork: 'Gabel', knife: 'Messer', spoon: 'Löffel', bowl: 'Schale', banana: 'Banane', apple: 'Apfel', sandwich: 'Sandwich', orange: 'Orange', broccoli: 'Brokkoli', carrot: 'Karotte', 'hot dog': 'Hotdog', pizza: 'Pizza', donut: 'Donut', cake: 'Kuchen', chair: 'Stuhl', couch: 'Sofa', 'potted plant': 'Pflanze', bed: 'Bett', 'dining table': 'Tisch', toilet: 'Toilette', tv: 'Bildschirm', laptop: 'Laptop', mouse: 'Maus', remote: 'Fernbedienung', keyboard: 'Tastatur', 'cell phone': 'Handy', microwave: 'Mikrowelle', oven: 'Ofen', sink: 'Waschbecken', refrigerator: 'Kühlschrank', book: 'Buch', clock: 'Uhr', vase: 'Vase', scissors: 'Schere', 'teddy bear': 'Teddy', 'hair drier': 'Föhn', toothbrush: 'Zahnbürste' };
-const DULL = new Set(['dining table', 'chair', 'tv', 'bed', 'couch', 'sink', 'toilet']); // eher Umgebung als Motiv
+const DULL = new Set(['dining table', 'chair', 'tv', 'bed', 'couch', 'sink', 'toilet', 'spoon', 'fork', 'knife']); // eher Umgebung als Motiv
 
 const url = p => new URL(p, document.baseURI).href;
 
@@ -164,6 +164,8 @@ export function horizon(st) {
 const N = 20, ROOM = 1.3, half = st => st.half ??= (() => { const w = st.w >> 1, h = st.h >> 1, g = new Float32Array(w * h); for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) { const i = y * 2 * st.w + x * 2; g[y * w + x] = (st.g[i] + st.g[i + 1] + st.g[i + st.w] + st.g[i + st.w + 1]) / 4; } return { g, w, h }; })();
 export class Tracker {
   constructor(st, box) { this.box = { ...box }; this.lost = 0; this.vx = this.vy = 0; this.t = this.sample(st, box); }
+  // Kaum Zeichnung (leere Wand, Dunkelheit): daran lässt sich nichts festhalten
+  get contrast() { let n = 0, a = 0, b = 0; for (const v of this.t) if (v === v) { n++; a += v; b += v * v; } return n ? b / n - (a / n) ** 2 : 0; }
   // Werte außerhalb des Bilds sind NaN und zählen nicht mit
   sample(st, b) {
     const s = b.w * ROOM * st.w / N > 2.4 ? half(st) : st, o = new Float32Array(N * N), dx = b.w * ROOM / N * s.w, dy = b.h * ROOM / N * s.h, x0 = (b.x - b.w * (ROOM - 1) / 2) * s.w + dx / 2 - .5, y0 = (b.y - b.h * (ROOM - 1) / 2) * s.h + dy / 2 - .5;

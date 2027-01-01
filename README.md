@@ -1,6 +1,6 @@
 # Motiv
 
-Kamera-App für das Handy. Sie findet gute Motive, zeigt dir mit einem gelben Rahmen, wohin du schwenken musst, und zoomt selbst heran.
+Kamera-App für das Handy. Sie findet in jedem Bild das beste Motiv, zeigt dir mit einem gelben Rahmen, wohin du schwenken musst, und zoomt selbst heran.
 
 **App öffnen: https://pmgamer123.github.io/motiv/**
 
@@ -10,12 +10,12 @@ Auf dem iPhone in Safari öffnen, dann *Teilen* und *Zum Home-Bildschirm*.
 
 ## So geht’s
 
-1. Auf ✦ tippen. Die App sucht im Kamerabild nach einem guten Motiv. Gibt es keins, sagt sie das.
+1. Auf ✦ tippen. Die App nimmt das Beste, was im Kamerabild zu sehen ist. Hältst du die Kamera ruhig, sucht sie schon vorher, dann geht es sofort.
 2. Dem Pfeil folgen, bis der gelbe Rahmen in der Mitte ist. Dann zoomt sie heran.
-3. Bei „Bereit“ auslösen. Ohne gutes Motiv bleibt der Auslöser gesperrt.
+3. Bei „Bereit“ auslösen. Mit ↻ gibt es einen anderen Vorschlag.
 4. Look wählen, anpassen, mit „Fertig“ sichern.
 
-Selbst auslösen, ohne Tippen suchen, Raster, Wasserwaage und mehr stehen in den Einstellungen (Blendensymbol oben rechts).
+Selbst auslösen, nur gute Motive, ohne Tippen suchen, Raster, Wasserwaage und mehr stehen in den Einstellungen (Blendensymbol oben rechts).
 
 Die Erkennung läuft auf dem Gerät, Fotos bleiben in der App. Beim ersten Mal lädt sie rund 80 MB, am besten im WLAN. Danach geht sie auch offline.
 
@@ -23,6 +23,7 @@ Die Erkennung läuft auf dem Gerät, Fotos bleiben in der App. Beim ersten Mal l
 
 Reine Web-App ohne Build-Schritt. Zum Ausprobieren `python3 -m http.server` im Ordner starten und `http://localhost:8000` öffnen.
 Bei jeder Änderung `VERSION` in `sw.js` hochzählen, bei neuen Modellen auch `LIB`.
+`sw.js` schickt außerdem die Kopfzeilen mit, die der Bild-KI ab dem zweiten Start einen zweiten Rechenkern erlauben.
 
 | Datei | Aufgabe |
 | --- | --- |

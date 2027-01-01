@@ -97,8 +97,8 @@ async function refind(e) {
     if (foundFor !== key) {
       b.textContent = 'Moment …'; if (!auge.ready && !await loadAuge()) return hooks.toast('Die Bild-KI ist gerade nicht geladen.');
       const c = document.createElement('canvas'); c.width = 768; c.height = Math.round(768 / v); c.getContext('2d').drawImage(small, o.x * small.width, o.y * small.height, F.w * small.width, F.h * small.height, 0, 0, c.width, c.height);
-      eyes.grab(c, c.width, c.height); const st = eyes.stats(null), r = await search(c, { Ao: v, faces: eyes.detectFaces() || [], objects: eyes.detectObjects() || [], sal: saliency(st), horizon: horizon(st), st }); found = []; turn = 0; foundFor = key;
-      for (const q of r.list) if (found.length < 4 && q.j.dull < .5 && !found.some(f => Math.abs(f.x - q.crop.x) + Math.abs(f.y - q.crop.y) + Math.abs(f.w - q.crop.w) < .22)) found.push(q.crop);
+      const r = await search(c, () => { eyes.grab(c, c.width, c.height); const st = eyes.stats(null); return { Ao: v, faces: eyes.detectFaces() || [], objects: eyes.detectObjects() || [], sal: saliency(st), horizon: horizon(st), st }; }).end; found = []; turn = 0; foundFor = key;
+      for (const q of r?.list || []) if (found.length < 4 && q.j.dull < .5 && !found.some(f => Math.abs(f.x - q.crop.x) + Math.abs(f.y - q.crop.y) + Math.abs(f.w - q.crop.w) < .22)) found.push(q.crop);
     }
     if (s !== shot || tab !== 'schnitt') return; if (!found.length) return hooks.toast('Hier passt das ganze Bild am besten.');
     const q = found[turn++ % found.length]; s.rot = 0; s.crop = { x: o.x + q.x * F.w, y: o.y + q.y * F.h, w: q.w * F.w, h: q.h * F.h }; keepIn(); tool(); changed();

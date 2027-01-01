@@ -2,8 +2,8 @@
 // Ablauf (S.phase): still -> suche -> ziel -> zoom -> bereit. Koordinaten beziehen sich auf das ganze Kamerabild, 0..1.
 import { Eyes, saliency, horizon, Tracker } from './vision.js';
 import { mainSubject, propose, cropSize, clampCrop, iou } from './compose.js';
-import { auge, load as loadAuge, look, same, why, GOOD, SIZE } from './auge.js';
-import { search, words } from './suche.js';
+import { auge, load as loadAuge, why, SIZE } from './auge.js';
+import { BEST, search, words } from './suche.js';
 import { LOOK0, toBlob } from './film.js';
 import { pref, cacheReady } from './store.js';
 
@@ -15,12 +15,12 @@ export const eyes = new Eyes();
 const TOTAL = { auge: SIZE, objects: 6137176, face: 5010997 }, got = {};
 const SHARP = typeof ImageCapture === 'function' && !!ImageCapture.prototype.takePhoto; // echtes Foto statt Videobild
 
-export const set = { auto: false, find: false, good: true, zoom: true, edit: true, look: true, grid: true, level: true, mirror: false, date: false, sound: false, timer: 0, flash: false, ...pref.get('set', {}) };
+export const set = { auto: false, find: false, strict: false, zoom: true, edit: true, look: true, grid: true, level: true, mirror: false, date: false, sound: false, timer: 0, flash: false, ...pref.get('set', {}) };
 export function setting(k, v) { set[k] = v; pref.set('set', set); applySettings(k); }
 
 const S = {
   on: false, src: null, sw: 0, sh: 0, still: false, front: false, stream: null, track: null, base: {}, ratio: pref.get('ratio', '3:4'),
-  hw: false, z: 1, zmin: 1, zmax: 5, view: { x: 0, y: 0, w: 1, h: 1 }, phase: 'still', goal: null, hold: 0, arm: 0, busy: false, taken: [], W: 0, H: 0, faces: [], sharp: 1, run: 0,
+  hw: false, z: 1, zmin: 1, zmax: 5, view: { x: 0, y: 0, w: 1, h: 1 }, phase: 'still', goal: null, hold: 0, arm: 0, busy: false, taken: [], skip: [], ahead: null, shotSig: null, W: 0, H: 0, faces: [], sharp: 1, run: 0,
 };
 export const state = S;
 let hooks = {}, gen = 0, zoomRun = 0;
@@ -45,15 +45,14 @@ function setView(v, ms = 0) {
 export function hint(t, hold = 0) { if (now() < S.hintTill && !hold) return; if ($('hint').textContent !== t) $('hint').textContent = t; S.hintTill = hold ? now() + hold : 0; }
 const IDLE = 'Richte die Kamera aus und tippe auf ✦';
 function phase(p) {
-  S.phase = p; S.hold = S.arm = 0; const c = $('cam'), active = p !== 'still';
-  c.dataset.phase = p; document.body.classList.toggle('glow', active);
+  S.phase = p; S.hold = S.arm = 0; $('cam').dataset.phase = p;
   $('scan').setAttribute('aria-label', p === 'still' ? 'Motiv suchen' : p === 'bereit' ? 'Neu suchen' : 'Abbrechen');
   $('bubScan').hidden = p !== 'still' || S.intro || pref.get('scans', 0) > 2; $('bubShoot').hidden = p !== 'bereit';
-  if (p === 'still') { S.goal = null; hint(IDLE); } else if (p === 'suche') hint('Ich suche ein gutes Motiv.'); if (p !== 'ziel' && p !== 'bereit') $('tag').hidden = true;
+  if (p === 'still') { S.goal = null; hint(IDLE); } else if (p === 'suche') hint('Ich suche das beste Motiv.'); if (p !== 'ziel' && p !== 'bereit') $('tag').hidden = true;
   if (p !== 'ziel') { $('frame').hidden = true; $('dash').style.opacity = 0; } $('cross').hidden = p !== 'ziel' && p !== 'bereit'; $('cross').classList.remove('ok'); open();
 }
-// Weißer Auslöser heißt: jetzt darfst du. Grau heißt: erst prüft das Auge.
-function open() { $('shutter').classList.toggle('free', S.phase === 'bereit' || !set.good); }
+// Grau ist der Auslöser nur mit „Nur gute Motive“, solange noch keins gefunden ist
+function open() { $('shutter').classList.toggle('free', S.phase === 'bereit' || !set.strict); }
 
 /* ---------- Glas ---------- */
 // Gleitende Linse in Zoom und Reitern
@@ -120,7 +119,7 @@ function begin(el, w, h, my) {
   Object.assign(S, { src: el, sw: w, sh: h, on: true, faces: [], sharp: 1, prev: null, last: null, hintTill: 0 }); $('cam').classList.remove('off'); $('nocam').hidden = true;
   $('mirror').classList.toggle('on', S.front); S.view = fullView(); layout(); setView(fullView()); zoomUi(); models(); phase('still'); aura(el, w, h); tint(eyesOn(el)); loop(my);
 }
-export function stop(hide = true) { S.on = false; S.run++; zoomRun++; if (hide) gen++; S.stream?.getTracks().forEach(t => t.stop()); S.stream = S.track = null; $('video').srcObject = null; document.body.classList.remove('glow'); }
+export function stop(hide = true) { S.on = false; S.run++; zoomRun++; if (hide) gen++; S.stream?.getTracks().forEach(t => t.stop()); S.stream = S.track = null; $('video').srcObject = null; S.ahead = null; }
 function none(why) {
   S.on = false; phase('still'); $('cam').classList.add('off'); $('nocam').hidden = false; $('intro').hidden = true; hint('', 1);
   const T = {
@@ -131,38 +130,57 @@ function none(why) {
 }
 function models() {
   const go = (k, f) => { if (got[k] === undefined) got[k] = 0; return f(n => { got[k] += n; }).then(ok => { if (ok) got[k] = TOTAL[k]; return ok; }); };
-  if (!S.models) S.models = cacheReady.then(() => go('auge', loadAuge)).then(ok => { if (!ok) S.models = null; }).then(() => eyes.failed.objects || go('objects', f => eyes.load('objects', f))).then(() => eyes.failed.face || go('face', f => eyes.load('face', f)));
+  if (!S.models) S.models = cacheReady.then(() => Promise.all([go('auge', loadAuge).then(ok => { if (!ok) S.models = null; }), (eyes.failed.objects ? Promise.resolve() : go('objects', f => eyes.load('objects', f))).then(() => eyes.failed.face || go('face', f => eyes.load('face', f)))]));
 }
 const progress = () => Math.min(99, Math.round((got.auge || 0) / TOTAL.auge * 100));
 
 /* ---------- Suchen ---------- */
+const PATIENCE = 600; // so lange (ms) darf das Auge nach dem Tippen höchstens suchen, dann gilt das Beste bis dahin
+// Ein Blick auf die Szene: merkt sich das Bild und sucht darin los
+function glance(tap = null) {
+  const st = eyesOn(S.src), view = snapshot(), a = { st, sig: sig(st), view: { ...S.view }, z: total(), ratio: S.ratio, front: S.front, stop: false }, scene = () => a.scene ??= sceneOf(view);
+  a.hunt = auge.ready ? search(view, scene, { tap, alive: () => S.on && !a.stop, zoom: a.z }) : null; if (!a.hunt) scene(); return a;
+}
+const fits = a => !!a?.hunt && !a.stop && a.ratio === S.ratio && a.front === S.front && Math.abs(a.z / total() - 1) < .05 && changed(a.sig) < .07;
+// Vorausschauen: Hältst du die Kamera ruhig, sucht das Auge schon. Beim Tippen ist das Ergebnis dann da.
+function peek() {
+  if (S.ahead && !fits(S.ahead)) { S.ahead.stop = true; S.ahead = null; S.skip = []; }
+  if (!S.ahead && S.steady > .5 && now() - (S.peeked || 0) > 400) { S.peeked = now(); S.ahead = glance(); }
+}
+// Lässt sich im Bild nichts festhalten, bleibt das Ziel in der Mitte, bis dort etwas auftaucht oder sich das Bild ändert
+const FLAT = .0003, fixed = (box, flat) => { let old = null; return { box, find: () => true, step(st) { return S.phase === 'ziel' || (flat ? new Tracker(st, this.box).contrast < FLAT * 6 : changed(old ??= sig(st)) < .1); } }; };
 export async function scan(tap = null) {
   if (!S.on || S.busy) return; const my = ++S.run, alive = () => S.on && my === S.run; pref.set('scans', pref.get('scans', 0) + (S.phase === 'still' ? 1 : 0)); phase('suche'); S.hintTill = 0;
-  const t0 = now(); let tries = 0, missed = 0;
+  const t0 = now(); let a = !tap && fits(S.ahead) ? S.ahead : null, missed = 0; if (!a && S.ahead) S.ahead.stop = true;
+  // Ist die Bild-KI noch nicht da, warte ich kurz. Dauert es länger, müssen die einfachen Augen reichen.
+  while (alive() && !auge.ready && !auge.failed && now() - t0 < (S.still ? 9e5 : progress() > 97 ? 6000 : 1500)) { hint(`Die Bild-KI lädt noch, ${progress()} %`); await wait(60); }
   while (alive()) {
-    while (alive() && !auge.ready && !auge.failed) { hint(`Die Bild-KI lädt noch, ${progress()} %`); await wait(250); }
-    if (!alive()) return; if (!tries) hint(tap ? 'Ich schaue mir das genauer an.' : 'Ich suche ein gutes Motiv.');
-    const view = snapshot(), at = { ...S.view }, st0 = S.still ? eyesOn(S.src) : S.st || eyesOn(S.src), scene = sceneOf(view); S.sig = sig(st0); tries++;
-    let r = null; try { r = auge.ready ? await search(view, scene, { tap: tries === 1 ? tap : null, alive, avoid: set.auto ? S.taken : [], zoom: total() }) : simple(scene); } catch (e) { console.warn('Suche', e); await wait(400); }
-    if (!alive()) return;
-    if (r?.ok) {
-      const crop = { x: at.x + r.crop.x * at.w, y: at.y + r.crop.y * at.h, w: r.crop.w * at.w, h: r.crop.h * at.h }, w = r.name ? r : words(r.j, scene, r.crop);
-      const t = new Tracker(st0, crop); if (S.still || t.find(S.st || st0)) { S.goal = { ...w, j: r.j, track: t, view: at, s: r.crop.w }; return S.still ? arrive() : lead(); }
-      hint('Halte das Handy kurz ruhig.'); if (++missed > 5) break; await wait(150); continue;
+    const t1 = now(); hint(tap ? 'Ich schaue mir das genauer an.' : 'Ich suche das beste Motiv.'); a ??= glance(tap); if (!tap) S.ahead = a;
+    while (alive() && a.hunt && !a.hunt.done && (S.still || a.hunt.n < (now() - t1 > PATIENCE * 2 ? 1 : now() - t1 > PATIENCE ? 7 : 99))) await wait(12);
+    if (!alive()) return; const scene = a.scene, at = a.view, r = a.hunt?.best(set.auto ? S.taken : S.skip) || simple(scene);
+    // Es gibt immer ein Bestes. Ausnahmen: „Nur gute Motive“ ist an, oder der Selbstauslöser hatte diese Ansicht schon.
+    if (set.strict ? r.ok && !(set.auto && r.old) : !set.auto || (r.ok && !r.old) || !S.shotSig || changed(S.shotSig) > .1) {
+      if (r.old) S.skip = []; const box = { x: at.x + r.crop.x * at.w, y: at.y + r.crop.y * at.h, w: r.crop.w * at.w, h: r.crop.h * at.h }, w = r.name ? r : words(r.j, scene, r.crop), t = new Tracker(a.st, box), goal = { ...w, j: r.j || null }, flat = t.contrast < FLAT;
+      if (S.still || (!flat && t.find(eyesOn(S.src), 1, .55))) S.goal = { ...goal, track: t };
+      else if (!flat && ++missed < 3) { a = null; await wait(60); continue; } // Kamera war in Bewegung, noch mal hinsehen
+      else { const v = S.view; S.goal = { ...goal, track: fixed({ x: v.x + (v.w - box.w) / 2, y: v.y + (v.h - box.h) / 2, w: box.w, h: box.h }, flat) }; } // Leere Wand: nichts zum Festhalten, also die Mitte
+      return S.still ? arrive() : lead();
     }
-    // Nichts Gutes dabei: sagen, warum, und weiterschauen, sobald sich das Bild ändert
-    hint(r?.old ? 'Das habe ich schon. Schwenk weiter.' : `${r?.full?.j ? why(r.full.j) : 'Hier ist gerade kein gutes Motiv.'} ${S.still ? 'Nimm ein anderes Bild.' : 'Schwenk langsam weiter.'}`);
+    hint(set.auto && r.old ? 'Das habe ich schon. Schwenk weiter.' : `${r.full?.j ? why(r.full.j) : 'Hier ist gerade kein gutes Motiv.'} ${S.still ? 'Nimm ein anderes Bild.' : 'Schwenk langsam weiter.'}`);
     if (S.still) { await wait(2600); break; }
-    const t1 = now(); while (alive() && now() - t1 < 4000 && !(now() - t1 > 500 && changed(S.sig) > .045 && S.steady > .45)) await wait(80);
+    const t2 = now(), old = a.sig; a = null; tap = null; while (alive() && now() - t2 < 4000 && !(now() - t2 > 400 && changed(old) > .045 && S.steady > .45)) await wait(60);
     if (now() - t0 > (set.find || set.auto ? 9e5 : 45000)) break;
   }
   if (alive()) { phase('still'); hint(S.still ? IDLE : 'Nichts Gutes gefunden. Such dir eine andere Ecke und tippe auf ✦', 3500); }
 }
-function snapshot(w = 768) { const c = document.createElement('canvas'), v = S.view; c.width = w; c.height = Math.round(w / Ao()); c.getContext('2d').drawImage(S.src, v.x * S.sw, v.y * S.sh, v.w * S.sw, v.h * S.sh, 0, 0, c.width, c.height); return c; }
+function snapshot(w = 768) { const c = document.createElement('canvas'), v = S.view; c.width = w; c.height = Math.round(w / Ao()); c.getContext('2d', { willReadFrequently: true }).drawImage(S.src, v.x * S.sw, v.y * S.sh, v.w * S.sw, v.h * S.sh, 0, 0, c.width, c.height); return c; }
 function eyesOn(src) { eyes.grab(src, S.sw, S.sh); return eyes.stats(null); }
 function sceneOf(view) { eyes.grab(view, view.width, view.height); const st = eyes.stats(null), faces = eyes.detectFaces() || [], objects = eyes.detectObjects() || []; return { Ao: Ao(), faces, objects, sal: saliency(st), horizon: horizon(st), st }; }
-// Ohne Bild-KI (zum Beispiel kein Speicher): nur Gesichter und bekannte Dinge
-function simple(scene) { const sub = mainSubject(scene), p = sub && propose({ As: Ao(), subject: sub, others: [], ...scene.sal, horizon: scene.horizon }, { Ao: Ao() }); return p && { ok: p.score > .6, crop: p.crop, name: sub.label, hint: 'Fokussiere auf die Mitte des Rahmens.', j: null }; }
+// Ohne Bild-KI: Gesichter, bekannte Dinge, sonst die auffälligste Stelle
+function simple(scene) {
+  const sub = mainSubject({ ...scene, area: scene.sal.area }), p = sub && propose({ As: Ao(), subject: sub, others: [], ...scene.sal, horizon: scene.horizon }, { Ao: Ao() });
+  return { ok: !!p && p.score > .6 && sub.kind !== 'area', crop: p?.crop || { x: .14, y: .14, w: .72, h: .72 }, name: !sub || sub.kind === 'area' ? BEST : sub.label, hint: 'Fokussiere auf die Mitte des Rahmens.', j: null };
+}
 const sig = st => { const o = []; for (let j = 0; j < 16; j++) for (let i = 0; i < 12; i++) o.push(st.g[Math.floor((j + .5) / 16 * st.h) * st.w + Math.floor((i + .5) / 12 * st.w)]); return o; };
 const changed = a => { if (!S.st) return 1; const b = sig(S.st); return a.reduce((s, v, i) => s + Math.abs(v - b[i]), 0) / a.length; };
 
@@ -171,14 +189,13 @@ function lead() { phase('ziel'); S.ease = null; $('tagName').textContent = S.goa
 async function arrive() {
   const g = S.goal, my = S.run; phase('zoom'); hint(g.hint);
   const box = g.track.box, z = total() * S.view.w / box.w; S.back = total();
-  if (set.zoom || S.still) { if (!await zoomTo(z, 700, box) || my !== S.run || !S.on) return; } else if (!S.hw) await wait(200);
+  if (set.zoom || S.still) { if (!await zoomTo(z, 460, box) || my !== S.run || !S.on) return; } else if (!S.hw) await wait(200);
   if (!S.still) { // Nach dem Zoom dasselbe Motiv wiederfinden, damit ich merke, wenn du wegschwenkst
     const st = S.st = eyesOn(S.src); if (S.hw || !set.zoom) { const k = set.zoom ? z / total() : 1, v = S.view, w = set.zoom ? v.w / k : g.track.box.w, h = set.zoom ? v.h / k : g.track.box.h, m = mid(set.zoom ? v : g.track.box); g.track.box = { x: m.x - w / 2, y: m.y - h / 2, w, h }; if (!g.track.find(st, .3)) g.track = new Tracker(st, { x: m.x - w / 2, y: m.y - h / 2, w, h }); }
   }
-  if (auge.ready && g.j) { const j = await look(S.src, S.sw, S.sh, S.view).catch(() => null); if (my !== S.run || !S.on) return; if (j) { g.now = j; if (!S.still && j.score < GOOD - .16) { S.taken.push(j.f); hint('Aus der Nähe doch nicht so gut. Ich suche weiter.', 1600); return retreat(); } } }
-  phase('bereit'); S.ease = null; S.checked = now(); $('tagName').textContent = g.name; $('tag').hidden = false; hint(g.hint); draw(); ping(); if (S.still) hint('So würde ich es nehmen.');
+  phase('bereit'); S.ease = null; $('tagName').textContent = g.name; $('tag').hidden = false; hint(g.hint); draw(); ping(); if (S.still) hint('So würde ich es nehmen.');
 }
-async function retreat() { S.run++; const my = S.run; phase('suche'); await zoomTo(S.back || home(), 420); if (my === S.run && S.on) scan(); }
+async function retreat() { S.run++; const my = S.run; phase('suche'); await zoomTo(S.back || home(), 300); if (my === S.run && S.on) scan(); }
 const DIR = [['rechts', 1, 0], ['links', -1, 0], ['unten', 0, 1], ['oben', 0, -1]];
 function draw() { // Rahmen, Strichlinie, Schild und Pfeil an ihre Stelle
   const g = S.goal; if (!g || (S.phase !== 'ziel' && S.phase !== 'bereit')) return; const r = onView(g.track.box);
@@ -190,7 +207,7 @@ function draw() { // Rahmen, Strichlinie, Schild und Pfeil an ihre Stelle
     tag.hidden = false; tag.classList.remove('up'); const tw = tag.offsetWidth, x = limit(c.x * W - tw / 2, 8, W - tw - 8), under = (e.y + e.h) * H + 10; tag.style.transform = `translate(${x}px,${limit(under > H - 92 ? e.y * H - 44 : under, 10, H - 92)}px)`; arrow(ang);
     $('cross').classList.toggle('ok', far < .085);
   } else {
-    const ok = S.centered = far < .17; tag.classList.add('up'); tag.style.transform = `translate(${(W - tag.offsetWidth) / 2}px,14px)`; $('cross').classList.toggle('ok', ok); $('bubShoot').hidden = !ok; $('shutter').classList.toggle('free', ok || !set.good);
+    const ok = S.centered = far < .17; tag.classList.add('up'); tag.style.transform = `translate(${(W - tag.offsetWidth) / 2}px,14px)`; $('cross').classList.toggle('ok', ok); $('bubShoot').hidden = !ok; $('shutter').classList.toggle('free', ok || !set.strict);
     if (ok) { state.className = 'ready'; state.textContent = 'Bereit'; } else arrow(ang);
     if (!S.still) { const way = [...DIR].sort((a, b) => b[1] * dx + b[2] * dy - a[1] * dx - a[2] * dy)[0][0]; hint(ok ? g.hint : `Etwas weiter nach ${way}.`); }
   }
@@ -201,33 +218,36 @@ function draw() { // Rahmen, Strichlinie, Schild und Pfeil an ihre Stelle
 async function loop(my) {
   let t = now(), n = 0;
   while (S.on && my === gen) {
-    const t0 = now(), dt = Math.min(300, t0 - t); t = t0; const fast = S.phase === 'ziel' || S.phase === 'bereit';
+    const t0 = now(), dt = Math.min(300, t0 - t); t = t0; const fast = S.phase === 'ziel' || S.phase === 'bereit' || S.phase === 'suche';
     if (!document.hidden && !S.busy && !$('cam').hidden && !S.still) try { step(dt, ++n); } catch (e) { console.warn('Analyse', e); }
     await wait(Math.max(12, (fast ? 40 : 110) - (now() - t0)));
   }
 }
 function step(dt, n) {
   if (S.phase === 'zoom') return; eyes.grab(S.src, S.sw, S.sh); const st = eyes.stats(S.prev, dt); S.prev = S.st = st; S.steady = (S.steady ?? 1) * .6 + st.steady * .4; S.sharp = Math.max(st.sharp, S.sharp * .995); if (n % 2) aura(eyes.small, eyes.small.width, eyes.small.height, .3); else if (n % 8 === 0) tint(st);
+  if (S.phase === 'still' && auge.ready && !S.intro && n % 2) peek();
   const g = S.goal; if (!g || (S.phase !== 'ziel' && S.phase !== 'bereit')) return;
+  if (!g.j && auge.ready && S.phase === 'ziel') return scan(); // die Bild-KI ist inzwischen da und kann es besser
   if (!g.track.step(st)) { hint('Verloren. Ich suche neu.', 900); return S.phase === 'bereit' ? retreat() : scan(); }
   if (S.phase === 'bereit' && !S.hw && set.zoom) { const b = clampCrop(g.track.box), v = S.view; if (iou(v, b) > .5) setView({ x: v.x + (b.x - v.x) * .35, y: v.y + (b.y - v.y) * .35, w: v.w, h: v.h }); } // digital: Ausschnitt bleibt am Motiv
   const far = draw();
-  if (S.phase === 'ziel') { S.hold = far < .085 ? S.hold + dt : 0; if (S.hold > 240) arrive(); return; }
+  if (S.phase === 'ziel') { S.hold = far < .085 ? S.hold + dt : 0; if (S.hold > 130) arrive(); return; }
   if (far > .5) return retreat();
   if (n % 6 === 0) S.faces = eyes.detectFaces() || S.faces;
-  if (auge.ready && g.j && now() - S.checked > 1700 && !S.checking) { S.checking = true; S.checked = now(); const my = S.run; look(S.src, S.sw, S.sh, S.view).then(j => { if (my !== S.run || S.phase !== 'bereit') return; g.now = j; g.bad = j.score < GOOD - .2 ? (g.bad || 0) + 1 : 0; if (g.bad > 1) { hint('Das Motiv ist weg. Ich suche neu.', 1200); retreat(); } }).catch(() => { }).finally(() => { S.checking = false; }); }
   const calm = S.centered && S.steady > .5 && st.sharp > S.sharp * .5 && !S.faces.some(f => f.blink > .55) && !$('sheet').open;
-  S.arm = set.auto && calm ? S.arm + dt : 0; if (S.arm > 650) { S.arm = 0; capture(true); }
+  S.arm = set.auto && calm && (g.j || auge.failed) ? S.arm + dt : 0; if (S.arm > 650) { S.arm = 0; capture(true); }
 }
 
 /* ---------- Auslösen ---------- */
 let FC = null;
 async function press() {
   if (S.busy || !S.on) return; const sh = $('shutter');
-  if (set.good && S.phase !== 'bereit') { // Nur gute Motive: erst nachsehen
-    if (!auge.ready && !auge.failed) { models(); return hint(`Die Bild-KI lädt noch, ${progress()} %`, 1500); }
-    if (auge.ready) { S.run++; const my = S.run; if (S.phase !== 'still') phase('still'); const j = await look(S.src, S.sw, S.sh, S.view).catch(() => null); if (my !== S.run) return; if (j && j.score < GOOD - .03) { sh.classList.remove('no'); void sh.offsetWidth; sh.classList.add('no'); return hint(`${why(j)} Kein Foto.`, 2600); } S.judge = j; }
-  } else if (S.phase === 'bereit' && set.good && !S.centered && !S.still) return hint('Erst wieder in die Mitte schwenken.', 1200);
+  if (S.phase !== 'bereit') { // Ohne gefundenes Motiv: das ganze Sucherbild, mit „Nur gute Motive“ erst nachsehen
+    S.run++; const my = S.run; if (S.phase !== 'still') phase('still');
+    if (set.strict && !auge.ready && !auge.failed) { models(); return hint(`Die Bild-KI lädt noch, ${progress()} %`, 1500); }
+    const a = fits(S.ahead) ? S.ahead : set.strict && auge.ready ? S.ahead = glance() : null; if (set.strict) while (a && !a.hunt.n && !a.hunt.done) await wait(12); if (my !== S.run) return;
+    const r = a?.hunt.best(), j = r?.full?.j; if (set.strict && r && !r.ok) { sh.classList.remove('no'); void sh.offsetWidth; sh.classList.add('no'); return hint(`${why(j || r.j)} Kein Foto.`, 2600); } S.judge = j;
+  } else if (set.strict && !S.centered && !S.still) return hint('Erst wieder in die Mitte schwenken.', 1200);
   if (set.timer && !S.still) { const my = S.run, c = $('count'); for (let i = set.timer; i > 0; i--) { c.textContent = i; c.hidden = false; await wait(1000); if (my !== S.run || !S.on) { c.hidden = true; return; } } c.hidden = true; }
   capture(false);
 }
@@ -252,15 +272,15 @@ function bluish(st) { let b = 0, n = 0; for (let i = 0; i < st.rgba.length; i +=
 // Dunkle Ausschnitte etwas heben, Nacht bleibt Nacht
 const light = m => { const v = m < .17 ? .08 : limit(Math.log2(.45 / m) * .34, -.12, .3); return Math.abs(v) < .05 ? 0 : Math.round(v * 100) / 100; };
 async function capture(auto) {
-  if (S.busy || !S.on) return; S.busy = true; const g = S.goal, j = g?.now || g?.j || S.judge, ready = S.phase === 'bereit'; S.judge = null; $('shutter').classList.add('busy'); click();
+  if (S.busy || !S.on) return; S.busy = true; const g = S.goal, j = g?.j || S.judge, ready = S.phase === 'bereit'; S.judge = null; $('shutter').classList.add('busy'); click();
   try {
     const shot = photo(), b = $('blink'); b.classList.remove('go'); void b.offsetWidth; b.classList.add('go'); hint('Hab’s.', 1100); await shot;
     const blob = await toBlob(FC, .93), v = S.view, film = tip(j, S.st || eyesOn(S.src)), id = Date.now(); eyes.grab(snapshot(320), 3, 4); const mean = eyes.stats(null).mean; if (j?.f) S.taken = [...S.taken.slice(-11), j.f];
-    const s = { id: id + '-' + Math.random().toString(36).slice(2, 6), ts: id, blob, w: FC.width, h: FC.height, crop: clampCrop({ ...v }), rot: 0, flip: S.front && set.mirror, label: ready && g ? g.name.replace(/^(Der|Die|Das) /, '') : j ? j.word.n : 'Foto', auto, score: Math.round(100 * (j?.score || .5)), tip: film, look: { ...LOOK0, seed: 1 + Math.floor(Math.random() * 90), date: set.date, ...(set.look ? { film, frame: 'buetten', exp: light(mean) } : {}) } };
+    const s = { id: id + '-' + Math.random().toString(36).slice(2, 6), ts: id, blob, w: FC.width, h: FC.height, crop: clampCrop({ ...v }), rot: 0, flip: S.front && set.mirror, label: ready && g ? g.name === BEST ? 'Foto' : g.name.replace(/^(Der|Die|Das) /, '') : j && j.dull < .5 ? j.word.n : 'Foto', auto, score: Math.round(100 * (j?.score || .5)), tip: film, look: { ...LOOK0, seed: 1 + Math.floor(Math.random() * 90), date: set.date, ...(set.look ? { film, frame: 'buetten', exp: light(mean) } : {}) } };
     S.busy = false; $('shutter').classList.remove('busy'); const edit = S.still || (set.edit && !auto); await hooks.shot(s, FC, edit); if (edit) return;
   } catch (e) { console.warn('Aufnahme', e); hint('Das ging schief. Versuch es noch mal.', 2000); }
   S.busy = false; $('shutter').classList.remove('busy'); if (!S.on) return;
-  S.run++; phase(set.auto || set.find ? 'suche' : 'still'); hint('Hab’s.', 900); const my = S.run; await zoomTo(home(), 420); if (my === S.run && S.on && (set.auto || set.find)) scan();
+  S.run++; phase(set.auto || set.find ? 'suche' : 'still'); hint('Hab’s.', 900); const my = S.run; await zoomTo(home(), 300); S.shotSig = sig(eyesOn(S.src)); if (my === S.run && S.on && (set.auto || set.find)) scan();
 }
 
 /* ---------- Töne und Wasserwaage ---------- */
@@ -295,16 +315,11 @@ function gestures() {
   const end = e => { const p = P.get(e.pointerId); P.delete(e.pointerId); if (P.size < 2) pinch = 0; if (!from || !p || e.type === 'pointercancel') { from = null; return; } const tapped = Math.hypot(p.x - from.x, p.y - from.y) < 12 && now() - from.t < 500; from = null; if (tapped && !S.busy) { const x = p.x / S.W; scan({ x: S.front ? 1 - x : x, y: p.y / S.H }); } };
   st.addEventListener('pointerup', end); st.addEventListener('pointercancel', end);
 }
-function glowMask() { // weicher Ring am Bildschirmrand, einmal gezeichnet
-  const W = innerWidth, H = innerHeight, k = .5, c = document.createElement('canvas'), x = c.getContext('2d'); c.width = W * k; c.height = H * k; x.scale(k, k); const r = Math.min(56, W * .14);
-  x.fillStyle = '#000'; x.fillRect(0, 0, W, H); x.globalCompositeOperation = 'destination-out'; for (let i = 0; i < 12; i++) { const d = 3 + i * 1.5; x.globalAlpha = .28; x.beginPath(); x.roundRect(d, d, W - 2 * d, H - 2 * d, Math.max(8, r - d * .4)); x.fill(); }
-  $('glow').style.setProperty('--m', `url(${c.toDataURL()})`);
-}
 export function init(h) {
-  hooks = h; if (!LIVE.includes(S.ratio)) S.ratio = '3:4'; showRatio(); gestures(); new ResizeObserver(layout).observe(document.querySelector('.room')); glowMask(); addEventListener('resize', glowMask); applySettings();
+  hooks = h; if (!LIVE.includes(S.ratio)) S.ratio = '3:4'; showRatio(); gestures(); new ResizeObserver(layout).observe(document.querySelector('.room')); applySettings();
   S.intro = !pref.get('intro', false); $('intro').hidden = !S.intro;
   $('letsgo').onclick = () => { S.intro = false; pref.set('intro', true); $('intro').hidden = true; level(); phase(S.phase); if ((set.find || set.auto) && S.on) scan(); };
-  $('scan').onclick = () => { level(); if (S.phase === 'still') { if (!auge.ready) models(); scan(); } else if (S.phase === 'bereit') { if (S.still) scan(); else { S.back = home(); retreat(); } } else { manual(); if (!S.still && Math.abs(total() - home()) > .05 && S.phase === 'still' && S.back) zoomTo(S.back, 300); } };
+  $('scan').onclick = () => { level(); if (S.phase === 'still') { if (!auge.ready) models(); scan(); } else if (S.phase === 'bereit') { if (S.still) scan(); else { if (S.goal?.j) S.skip = [...S.skip, S.goal.j.f]; S.back = home(); retreat(); } } else { manual(); if (!S.still && Math.abs(total() - home()) > .05 && S.phase === 'still' && S.back) zoomTo(S.back, 300); } };
   $('shutter').onclick = press; $('ncRetry').onclick = () => start();
   $('flash').onclick = () => { if (!set.flash && !S.still && !S.front && !S.torch && !SHARP) return hint('Dieses Gerät gibt den Blitz hier nicht frei.', 2000); setting('flash', !set.flash); hint(set.flash ? 'Blitz an.' : 'Blitz aus.', 900); };
   document.addEventListener('visibilitychange', () => { if (document.hidden || !S.on || S.still) return; if (S.track?.readyState === 'ended') start(); else $('video').play().catch(() => { }); });

@@ -20,7 +20,7 @@ const group = (t, ...k) => [el('h3', { textContent: t }), el('div', { className:
 function settings() {
   let front = cam.state.front;
   sheet([el('h2', { textContent: 'Einstellungen' }),
-    ...group('Auslösen', toggle('auto', 'Selbst auslösen', 'Sucht und fotografiert allein, sobald ein gutes Motiv ruhig in der Mitte ist.'), toggle('good', 'Nur gute Motive', 'Ohne gutes Motiv gibt es kein Foto.'), choice('Selbstauslöser', [[0, 'Aus'], [3, '3 s'], [10, '10 s']], cam.set.timer, v => cam.setting('timer', v))),
+    ...group('Auslösen', toggle('auto', 'Selbst auslösen', 'Sucht und fotografiert allein, sobald das Motiv ruhig in der Mitte ist.'), toggle('strict', 'Nur gute Motive', 'Ist nichts Gutes zu sehen, gibt es kein Foto.'), choice('Selbstauslöser', [[0, 'Aus'], [3, '3 s'], [10, '10 s']], cam.set.timer, v => cam.setting('timer', v))),
     ...group('Suchen', toggle('find', 'Ohne Tippen suchen', 'Die Suche startet von selbst.'), toggle('zoom', 'Selbst heranzoomen', 'Sobald das Motiv in der Mitte ist.')),
     ...group('Kamera', choice('Kamera', [[false, 'Hinten'], [true, 'Vorne']], front, v => { if (v !== front) { front = v; cam.flip(); } }), toggle('mirror', 'Selfies spiegeln'), toggle('grid', 'Raster'), toggle('level', 'Wasserwaage'), toggle('sound', 'Töne')),
     ...group('Nach dem Foto', toggle('edit', 'Gleich bearbeiten'), toggle('look', 'Look selbst aussuchen', 'Passend zum Motiv, mit Büttenrand.'), toggle('date', 'Datum ins Bild')),

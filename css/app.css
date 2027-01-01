@@ -137,12 +137,6 @@ h1{font-family:var(--serif);font-weight:400;letter-spacing:-.01em;font-size:clam
 .nocam .link{min-height:44px;font-size:15px;color:var(--soft)}
 #cam.off .stage{display:none}#cam.off>header,#cam.off .cell{visibility:hidden}
 
-/* Regenbogen am Bildschirmrand, solange gesucht und geführt wird */
-#glow{position:fixed;inset:0;pointer-events:none;opacity:0;transition:opacity .5s;z-index:4;overflow:hidden;-webkit-mask:var(--m) 0 0/100% 100%;mask:var(--m) 0 0/100% 100%}
-#glow i{position:absolute;left:50%;top:50%;width:150vmax;height:150vmax;margin:-75vmax;background:conic-gradient(#e0489b,#ff8f6b,#ffc46b,#8f9bff,#3aa0ff,#2fb6e0,#7f8cff,#c86bff,#e0489b);will-change:transform}
-.glow #glow{opacity:1}.glow #glow i{animation:spin 7s linear infinite}
-@keyframes spin{to{transform:rotate(1turn)}}
-
 /* Fotos */
 #rollv>header h2{margin-left:4px}
 .sheetgrid{flex:1;overflow-y:auto;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;padding:8px 10px 20px;align-content:start;-webkit-overflow-scrolling:touch}
