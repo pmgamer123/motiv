@@ -1,6 +1,6 @@
 // App offline verfügbar machen. Die großen Modelle werden nach dem ersten Laden behalten.
 // VERSION bei jeder Veröffentlichung hochzählen, LIB nur bei neuen Modellen.
-const VERSION = 'motiv-v11', LIB = 'motiv-lib-2';
+const VERSION = 'motiv-v12', LIB = 'motiv-lib-2';
 const OLD = ['models/auge.onnx', 'models/worte.json']; // frühere Modelle, machen auf dem Gerät Platz
 const CORE = ['./', 'index.html', 'css/app.css', 'manifest.webmanifest', 'models/wissen.json', 'icon-180.png', 'icon-192.png',
   ...['main', 'camera', 'compose', 'vision', 'auge', 'auge-worker', 'suche', 'film', 'darkroom', 'store', 'ui', 'video', 'regler', 'einstellungen', 'viewer', 'galerie', 'bewegung', 'perfekt', 'nacht', 'tiefe', 'tiefe-worker', 'schaerfe'].map(f => `js/${f}.js`), ...['instrument-serif', 'inter', 'courier-prime'].map(f => `fonts/${f}.woff2`)];
