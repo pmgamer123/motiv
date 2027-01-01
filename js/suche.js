@@ -5,7 +5,7 @@ import { detail, iou, mainSubject, propose, rate } from './compose.js';
 
 const at = (cx, cy, s) => ({ x: Math.min(1 - s, Math.max(0, cx - s / 2)), y: Math.min(1 - s, Math.max(0, cy - s / 2)), w: s, h: s });
 // Anteil von a, der in b liegt
-const share = (a, b) => Math.max(0, Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x)) * Math.max(0, Math.min(a.y + a.h, b.y + b.h) - Math.max(a.y, b.y)) / (a.w * a.h);
+export const share = (a, b) => Math.max(0, Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x)) * Math.max(0, Math.min(a.y + a.h, b.y + b.h) - Math.max(a.y, b.y)) / (a.w * a.h);
 // Wie weit wäre nach dem Heranzoomen herangezoomt (z)? Landschaft wirkt bei 1x bis 2x, Dinge und Menschen bis 3x. Ganz weit wirkt alles klein.
 const size = (z, r) => { const [a, b] = r < 2 ? [.95, 1.9] : [1.1, 3]; return z < a ? Math.max(0, 1 - Math.log2(a / z) * .8) : z > b ? Math.max(0, 1 - Math.log2(z / b)) : 1; };
 

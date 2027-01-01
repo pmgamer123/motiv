@@ -3,7 +3,7 @@
 import { Eyes, saliency, horizon, Tracker } from './vision.js';
 import { mainSubject, propose, cropSize, clampCrop, iou } from './compose.js';
 import { auge, load as loadAuge, why, SIZE } from './auge.js';
-import { BEST, search, words } from './suche.js';
+import { BEST, search, share, words } from './suche.js';
 import { LOOK0, toBlob } from './film.js';
 import { pref, cacheReady } from './store.js';
 
@@ -20,7 +20,7 @@ export function setting(k, v) { set[k] = v; pref.set('set', set); applySettings(
 
 const S = {
   on: false, src: null, sw: 0, sh: 0, still: false, front: false, stream: null, track: null, base: {}, ratio: pref.get('ratio', '3:4'),
-  hw: false, z: 1, zmin: 1, zmax: 5, view: { x: 0, y: 0, w: 1, h: 1 }, phase: 'still', goal: null, hold: 0, arm: 0, busy: false, taken: [], skip: [], ahead: null, shotSig: null, W: 0, H: 0, faces: [], sharp: 1, run: 0,
+  hw: false, z: 1, zmin: 1, zmax: 5, view: { x: 0, y: 0, w: 1, h: 1 }, phase: 'still', goal: null, hold: 0, arm: 0, busy: false, taken: [], skip: [], ahead: null, shotSig: null, shotBox: null, W: 0, H: 0, faces: [], sharp: 1, run: 0,
 };
 export const state = S;
 let hooks = {}, gen = 0, zoomRun = 0;
@@ -135,10 +135,11 @@ function models() {
 const progress = () => Math.min(99, Math.round((got.auge || 0) / TOTAL.auge * 100));
 
 /* ---------- Suchen ---------- */
-const PATIENCE = 600; // so lange (ms) darf das Auge nach dem Tippen höchstens suchen, dann gilt das Beste bis dahin
+const PATIENCE = 600; // nach so vielen ms gilt das Beste bis dahin, aber erst ab zehn Blicken. Langsame Geräte kommen nach und nach mit weniger aus.
+const needed = age => age > PATIENCE * 3 ? 1 : age > PATIENCE * 2 ? 4 : age > PATIENCE * 1.6 ? 7 : age > PATIENCE ? 10 : 99;
 // Ein Blick auf die Szene: merkt sich das Bild und sucht darin los
 function glance(tap = null) {
-  const st = eyesOn(S.src), view = snapshot(), a = { st, sig: sig(st), view: { ...S.view }, z: total(), ratio: S.ratio, front: S.front, stop: false }, scene = () => a.scene ??= sceneOf(view);
+  const st = eyesOn(S.src), view = snapshot(), a = { t: now(), st, sig: sig(st), view: { ...S.view }, z: total(), ratio: S.ratio, front: S.front, stop: false }, scene = () => a.scene ??= sceneOf(view);
   a.hunt = auge.ready ? search(view, scene, { tap, alive: () => S.on && !a.stop, zoom: a.z }) : null; if (!a.hunt) scene(); return a;
 }
 const fits = a => !!a?.hunt && !a.stop && a.ratio === S.ratio && a.front === S.front && Math.abs(a.z / total() - 1) < .05 && changed(a.sig) < .07;
@@ -155,18 +156,19 @@ export async function scan(tap = null) {
   // Ist die Bild-KI noch nicht da, warte ich kurz. Dauert es länger, müssen die einfachen Augen reichen.
   while (alive() && !auge.ready && !auge.failed && now() - t0 < (S.still ? 9e5 : progress() > 97 ? 6000 : 1500)) { hint(`Die Bild-KI lädt noch, ${progress()} %`); await wait(60); }
   while (alive()) {
-    const t1 = now(); hint(tap ? 'Ich schaue mir das genauer an.' : 'Ich suche das beste Motiv.'); a ??= glance(tap); if (!tap) S.ahead = a;
-    while (alive() && a.hunt && !a.hunt.done && (S.still || a.hunt.n < (now() - t1 > PATIENCE * 2 ? 1 : now() - t1 > PATIENCE ? 7 : 99))) await wait(12);
-    if (!alive()) return; const scene = a.scene, at = a.view, r = a.hunt?.best(set.auto ? S.taken : S.skip) || simple(scene);
-    // Es gibt immer ein Bestes. Ausnahmen: „Nur gute Motive“ ist an, oder der Selbstauslöser hatte diese Ansicht schon.
-    if (set.strict ? r.ok && !(set.auto && r.old) : !set.auto || (r.ok && !r.old) || !S.shotSig || changed(S.shotSig) > .1) {
-      if (r.old) S.skip = []; const box = { x: at.x + r.crop.x * at.w, y: at.y + r.crop.y * at.h, w: r.crop.w * at.w, h: r.crop.h * at.h }, w = r.name ? r : words(r.j, scene, r.crop), t = new Tracker(a.st, box), goal = { ...w, j: r.j || null }, flat = t.contrast < FLAT;
+    hint(tap ? 'Ich schaue mir das genauer an.' : 'Ich suche das beste Motiv.'); a ??= glance(tap); if (!tap) S.ahead = a;
+    while (alive() && a.hunt && !a.hunt.done && (S.still || a.hunt.n < needed(now() - a.t))) await wait(12);
+    if (!alive()) return; const scene = a.scene, at = a.view, r = a.hunt?.best(set.auto ? S.taken : S.skip) || simple(scene), w = r.name ? r : words(r.j, scene, r.crop), box = { x: at.x + r.crop.x * at.w, y: at.y + r.crop.y * at.h, w: r.crop.w * at.w, h: r.crop.h * at.h };
+    // Es gibt immer ein Bestes. Ausnahmen: „Nur gute Motive“ ist an, oder der Selbstauslöser hatte diese Ansicht schon und sieht an keiner anderen Stelle etwas Neues.
+    const seen = set.auto && S.shotSig && changed(S.shotSig) <= .1, same = seen && S.shotBox && Math.max(share(box, S.shotBox), share(S.shotBox, box)) > .3, fresh = r.ok && !r.old && !same && w.name !== BEST;
+    if (set.strict ? (set.auto ? fresh : r.ok) : !seen || fresh) {
+      if (r.old) S.skip = []; const t = new Tracker(a.st, box), goal = { ...w, j: r.j || null }, flat = t.contrast < FLAT;
       if (S.still || (!flat && t.find(eyesOn(S.src), 1, .55))) S.goal = { ...goal, track: t };
       else if (!flat && ++missed < 3) { a = null; await wait(60); continue; } // Kamera war in Bewegung, noch mal hinsehen
       else { const v = S.view; S.goal = { ...goal, track: fixed({ x: v.x + (v.w - box.w) / 2, y: v.y + (v.h - box.h) / 2, w: box.w, h: box.h }, flat) }; } // Leere Wand: nichts zum Festhalten, also die Mitte
       return S.still ? arrive() : lead();
     }
-    hint(set.auto && r.old ? 'Das habe ich schon. Schwenk weiter.' : `${r.full?.j ? why(r.full.j) : 'Hier ist gerade kein gutes Motiv.'} ${S.still ? 'Nimm ein anderes Bild.' : 'Schwenk langsam weiter.'}`);
+    hint(seen || (set.auto && r.old) ? 'Das habe ich schon. Schwenk weiter.' : `${r.full?.j ? why(r.full.j) : 'Hier ist gerade kein gutes Motiv.'} ${S.still ? 'Nimm ein anderes Bild.' : 'Schwenk langsam weiter.'}`);
     if (S.still) { await wait(2600); break; }
     const t2 = now(), old = a.sig; a = null; tap = null; while (alive() && now() - t2 < 4000 && !(now() - t2 > 400 && changed(old) > .045 && S.steady > .45)) await wait(60);
     if (now() - t0 > (set.find || set.auto ? 9e5 : 45000)) break;
@@ -275,7 +277,7 @@ async function capture(auto) {
   if (S.busy || !S.on) return; S.busy = true; const g = S.goal, j = g?.j || S.judge, ready = S.phase === 'bereit'; S.judge = null; $('shutter').classList.add('busy'); click();
   try {
     const shot = photo(), b = $('blink'); b.classList.remove('go'); void b.offsetWidth; b.classList.add('go'); hint('Hab’s.', 1100); await shot;
-    const blob = await toBlob(FC, .93), v = S.view, film = tip(j, S.st || eyesOn(S.src)), id = Date.now(); eyes.grab(snapshot(320), 3, 4); const mean = eyes.stats(null).mean; if (j?.f) S.taken = [...S.taken.slice(-11), j.f];
+    const blob = await toBlob(FC, .93), v = S.view, film = tip(j, S.st || eyesOn(S.src)), id = Date.now(); eyes.grab(snapshot(320), 3, 4); const mean = eyes.stats(null).mean; S.shotBox = S.still ? null : { ...v }; if (j?.f) S.taken = [...S.taken.slice(-11), j.f];
     const s = { id: id + '-' + Math.random().toString(36).slice(2, 6), ts: id, blob, w: FC.width, h: FC.height, crop: clampCrop({ ...v }), rot: 0, flip: S.front && set.mirror, label: ready && g ? g.name === BEST ? 'Foto' : g.name.replace(/^(Der|Die|Das) /, '') : j && j.dull < .5 ? j.word.n : 'Foto', auto, score: Math.round(100 * (j?.score || .5)), tip: film, look: { ...LOOK0, seed: 1 + Math.floor(Math.random() * 90), date: set.date, ...(set.look ? { film, frame: 'buetten', exp: light(mean) } : {}) } };
     S.busy = false; $('shutter').classList.remove('busy'); const edit = S.still || (set.edit && !auto); await hooks.shot(s, FC, edit); if (edit) return;
   } catch (e) { console.warn('Aufnahme', e); hint('Das ging schief. Versuch es noch mal.', 2000); }
