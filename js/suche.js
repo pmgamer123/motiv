@@ -55,7 +55,11 @@ export function search(view, getScene, { tap, alive = () => true, min = .24, zoo
     // Beim Namen mitreden dürfen auch Ausschnitte, die dasselbe zeigen. Ein einzelner verguckt sich eher.
     const W = vocabulary(), around = list.filter(d => d.j !== top.j && (share(top.crop, d.crop) > .7 && share(d.crop, top.crop) > .4)); let b = top.j.index, bv = 0, j = top.j;
     const P = j.all.slice(0, W.length); if (around.length) for (let i = 0; i < P.length; i++) P[i] = (P[i] + .7 * around.reduce((a, d) => a + d.j.all[i], 0) / around.length) / 1.7; backed(P, top.crop);
-    W.forEach((w, i) => { if (w.g !== 'x' && P[i] > bv) { bv = P[i]; b = i; } }); const g = group(P, b);
+    W.forEach((w, i) => { if (w.g !== 'x' && P[i] > bv) { bv = P[i]; b = i; } });
+    // Espresso, Cappuccino und Tasse nehmen sich gegenseitig die Punkte weg. Zusammen schlagen sie den Tee, also zählt erst der Oberbegriff, dann das Wort.
+    if (bv < .6) { let gp = group(P, b).p * 1.15; const lone = bv; W.forEach((w, i) => { if (w.g !== 'x' && P[i] > lone * .4 && group.of(i) !== group.of(b)) { const p = group(P, i).p; if (p > gp) { gp = p; b = i; } } }); W.forEach((w, i) => { if (group.of(i) === group.of(b) && P[i] > P[b]) b = i; }); }
+    let g = group(P, b); // Tee oder Kaffee? Das sieht oft gleich aus. Im Zweifel ist es die Tasse.
+    if (W[b].n === 'Tee') { const k = group(P, W.findIndex(w => w.n === 'Kaffee')), c = W.findIndex(w => w.n === 'Tasse'); if (k.p > P[b] * .9) g = k; else if (k.p > P[b] * .5) g = { i: c, p: k.p + P[b] }; }
     j = { ...j, dull: j.dull * calm, index: g.i, word: W[g.i], p: Math.min(1, g.p), also: j.also && j.also.r !== W[g.i].r ? j.also : null }; return { ...top, j, full: { j: map.j }, list, ok, old: !fresh.length };
   }
   h.end = (async () => {
@@ -100,7 +104,9 @@ export function words(j, scene, crop, whole) { // whole: was im ganzen Bild zu s
   }
   const w = (face || person) && !human && !other ? face ? { g: 'n', n: 'Gesicht', r: 4 } : { g: 'f', n: 'Person', r: 4 } : j.word;
   // Gesicht oder Mensch nur auf einem Bildschirm? Die Bild-KI sieht das am Rand des Motivs und im ganzen Bild.
-  const on = (face || person || human) && !other && whole && shown(whole) > .16 && shown(j) > .11 && shown(j, DESK) < .06 ? shown(j, /^Fernseher$/) > shown(j, /^Bildschirm$/) ? ' im Fernseher' : ' auf dem Bildschirm' : '';
+  // Steht jemand vor dem Fernseher, ragt er darüber hinaus.
+  const tv = scene?.objects?.find(o => o.label === 'Bildschirm' && o.score > .4), front = tv && [...(scene.faces || []), ...scene.objects.filter(o => o.person && o.score > .45)].some(o => iou(o.box, crop) > .08 && share(o.box, tv.box) < .6);
+  const on = (face || person || human) && !other && !front && whole && shown(whole) > .09 && shown(j) > .025 && shown(whole) + shown(j) > .15 && shown(j, DESK) < .06 ? shown(j, /^Fernseher$/) > shown(j, /^Bildschirm$/) ? ' im Fernseher' : ' auf dem Bildschirm' : '';
   const extra = j.also && j.also.r !== w.r ? ` ${title(j.also)} ${j.also.g === 'p' ? 'dürfen' : 'darf'} mit drauf.` : '';
   return { name: title(w) + on, hint: `Fokussiere auf ${aim(w)}.${extra}` };
 }

@@ -267,7 +267,8 @@ function peek() {
 // Lässt sich im Bild nichts festhalten, bleibt das Ziel in der Mitte, bis dort etwas auftaucht oder sich das Bild ändert
 const FLAT = .0003, fixed = (box, flat) => { let old = null; return { box, find: () => true, step(st) { return S.phase === 'ziel' || (flat ? new Tracker(st, this.box).contrast < FLAT * 6 : changed(old ??= sig(st)) < .1); } }; };
 export async function scan(tap = null) {
-  if (!S.on || S.busy || !ki()) return; const my = ++S.run, alive = () => S.on && my === S.run; pref.set('scans', pref.get('scans', 0) + (S.phase === 'still' ? 1 : 0)); phase('suche'); S.hintTill = 0;
+  if (!S.on || !ki()) return; if (S.busy) { const r = S.run; while (S.busy) await wait(30); if (r !== S.run || !S.on) return; } // erst das Foto fertig aufnehmen
+  const my = ++S.run, alive = () => S.on && my === S.run; pref.set('scans', pref.get('scans', 0) + (S.phase === 'still' ? 1 : 0)); phase('suche'); S.hintTill = 0;
   if (!auge.ready) models(); const t0 = now(); let a = !tap && fits(S.ahead) ? S.ahead : null, missed = 0; if (!a && S.ahead) S.ahead.stop = true;
   // Ist die Bild-KI noch nicht da, warte ich kurz. Dauert es länger, müssen die einfachen Augen reichen.
   while (alive() && !auge.ready && !auge.failed && now() - t0 < (S.still ? 9e5 : progress() > 97 ? 6000 : 1500)) { hint(`Die Bild-KI lädt noch, ${progress()} %`); await wait(60); }
@@ -375,7 +376,7 @@ function step(dt, n) {
     if (L.length < vorbild.active().bodies.length && eyes.objects && n % 6 === 0) { const P = eyes.detectObjects().filter(o => o.person && o.score > .5 && o.box.y + o.box.h < .995).map(({ box: b }) => ({ x: b.x + b.w / 2 - b.h * .05, y: b.y, w: b.h * .1, h: b.h * .132 })); if (P.length >= vorbild.active().bodies.length) L = P; }
     if (L.length || n % 6 === 0) vorbild.aim(L.map(onView).map(b => ({ x: b.x * S.W, y: b.y * S.H, w: b.w * S.W, h: b.h * S.H })));
   }
-  const g = S.goal; if (!g || (S.phase !== 'ziel' && S.phase !== 'bereit')) return;
+  const g = S.goal; if (!g || (S.phase !== 'ziel' && S.phase !== 'bereit') || S.closing === S.run) return; // closing: Das Foto ist gemacht, gleich geht es zurück
   if (!g.j && auge.ready && S.phase === 'ziel') return scan(); // die Bild-KI ist inzwischen da und kann es besser
   if (!g.track.step(st)) { hint('Verloren. Ich suche neu.', 900); return S.phase === 'bereit' ? retreat() : scan(); }
   if (S.phase === 'bereit' && !S.hw && set.zoom) { const b = clampCrop(g.track.box), v = S.view; if (iou(v, b) > .5) S.want = { x: limit(b.x, 0, 1 - v.w), y: limit(b.y, 0, 1 - v.h) }; }
@@ -440,7 +441,7 @@ const light = m => { const v = m < .17 ? .08 : limit(Math.log2(.45 / m) * .34, -
 const part2 = (c, v, w = 320) => { const o = document.createElement('canvas'), x = o.getContext('2d'); o.width = w; o.height = Math.max(8, Math.round(w * v.h * c.height / (v.w * c.width))); x.imageSmoothingQuality = 'high'; x.drawImage(c, v.x * c.width, v.y * c.height, v.w * c.width, v.h * c.height, 0, 0, o.width, o.height); return o; }; // Ausschnitt klein
 const newId = t => t + '-' + Math.random().toString(36).slice(2, 6);
 async function capture(auto, quick = false) {
-  if (S.busy || !S.on) return; S.busy = true; const g = S.goal, j = g?.j || S.judge, ready = S.phase === 'bereit'; S.judge = null; const fix = set.fix, lies = fix && subject(), seen = fix && ready && !S.still && S.fix ? { ...S.fix } : null, tilt = fix && !quick && ki() && !S.still && Math.abs(S.tilt) > .5 && Math.abs(S.tilt) < 6 ? S.tilt : 0; $('shutter').classList.add('busy'); click();
+  if (S.busy || !S.on) return; S.busy = true; const no = S.shots = (S.shots || 0) + 1, run0 = S.closing = S.run, free = () => { if (mine) { mine = S.busy = false; $('shutter').classList.remove('busy'); } }; let mine = true; const g = S.goal, j = g?.j || S.judge, ready = S.phase === 'bereit'; S.judge = null; const fix = set.fix, lies = fix && subject(), seen = fix && ready && !S.still && S.fix ? { ...S.fix } : null, tilt = fix && !quick && ki() && !S.still && Math.abs(S.tilt) > .5 && Math.abs(S.tilt) < 6 ? S.tilt : 0; $('shutter').classList.add('busy'); click();
   try {
     const exp = S.still || quick ? 0 : Math.round(ev() / 1.6 * 100) / 100, shot = photo(quick, !!seen && seen.exp < .96), b = $('blink'); b.classList.remove('go'); void b.offsetWidth; b.classList.add('go'); await shot;
     const blob = await toBlob(FC, .93), v = S.view, style = tip(j, S.st || eyesOn(S.src)), id = Date.now(), own = set.style !== 'auto' && !quick, crop = clampCrop(turned(v, S.shotTurn)), sub = lies ? turned(lies, S.shotTurn) : null, small = part2(FC, crop); eyes.grab(small, small.width, small.height); const mean = eyes.stats(null).mean, look = { ...LOOK0, seed: 1 + Math.floor(Math.random() * 90), date: set.date, film: quick ? 'natur' : own ? set.style : style };
@@ -449,10 +450,10 @@ async function capture(auto, quick = false) {
     const s = { id: newId(id), ts: id, blob, w: FC.width, h: FC.height, crop, rot: 0, flip: S.front && set.mirror, label: ready && g ? g.name === BEST ? 'Foto' : g.name.replace(/^(Der|Die|Das) /, '') : j && j.dull < .5 ? j.word.n : 'Foto', auto, score: Math.round(100 * (j?.score || .5)), tip: style, look }; if (sub) s.sub = outside(crop, sub);
     if (fix) s.fix = Object.fromEntries(KEYS.map(k => [k, look[k]])); if (tilt) { s.orig = { crop: { ...crop }, flip: s.flip }; s.rot = Math.round((S.front ? tilt : -tilt) * 10) / 10; keepIn(s); } // schief gehalten: gerade rücken
     // Porträt: Das Foto ist sofort sicher, die Unschärfe kommt einen Moment später dazu. So kannst du gleich weiter auslösen.
-    const edit = S.still || (set.edit && !auto && !quick), mini = S.mode === 'portrait' && !quick && tiefe.ready ? shrink(FC, 1100) : null, soft = mini && blurred(s, v, mini); S.busy = false; $('shutter').classList.remove('busy');
+    const edit = S.still || (set.edit && !auto && !quick), mini = S.mode === 'portrait' && !quick && tiefe.ready ? shrink(FC, 1100) : null, soft = mini && blurred(s, v, mini); free();
     if (soft && edit) await soft; await hooks.shot(s, mini || FC, edit, !!soft); if (edit) return; if (soft) { await soft; return await hooks.shot(s, mini, false); }
-  } catch (e) { console.warn('Aufnahme', e); hint('Das ging schief. Versuch es noch mal.', 2000); }
-  S.busy = false; $('shutter').classList.remove('busy'); if (!S.on || quick || S.mode === 'video') return;
+  } catch (e) { console.warn('Aufnahme', e); hint('Das ging schief. Versuch es noch mal.', 2000); } finally { free(); if (S.shots === no) S.closing = null; }
+  if (!S.on || quick || S.mode === 'video' || S.run !== run0 || S.shots !== no) return; // inzwischen weitergesucht, gezoomt oder noch ein Foto gemacht: dann bleibt es dabei
   const on = S.mode === 'motiv' && (set.auto || set.find); if (!ready && !on) return; // eigener Ausschnitt bleibt stehen, wie man es von der Kamera kennt
   S.run++; phase(on ? 'suche' : 'still'); const my = S.run; await zoomTo(home(), 420); if (on) S.shotSig = await settled(); if (my === S.run && S.on && on) scan();
 }
