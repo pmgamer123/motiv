@@ -49,7 +49,9 @@ export function search(view, getScene, { tap, alive = () => true, min = .28, zoo
   h.end = (async () => {
     const first = run(at(.5, .5, 1)); scene = getScene(); const { faces = [], objects = [], Ao, sal } = scene, f = sal?.area?.focus; // das Auge rechnet schon, während die Detektoren laufen
     const sub = mainSubject({ faces, objects }), sure = !sub ? 0 : sub.kind === 'person' ? 1 : Math.min(1, Math.max(0, ((objects.find(o => o.box === sub.box)?.score || 0) - .35) / .25)), P = sub && propose({ As: Ao, subject: sub, others: [], ...sal, horizon: scene.horizon }, { Ao });
-    const near = tap ? [.5, .34, .7].map(s => [at(tap.x, tap.y, s)]) : [...(P ? P.ideas.slice(0, 2).map(i => [i.crop, .08 * sure]) : []), ...(f ? [[at(f.x, f.y, .5)], [at(f.x, f.y, .7)]] : []), [at(.5, .48, .76)]];
+    // Die Stelle mit den meisten festen Kanten: Häuser, Palmen, Boote. Kommt früh dran, damit es auch stimmt, wenn nur wenige Blicke drin sind.
+    let solid = null, most = .02; if (!tap && scene.st) for (const y of [.3, .4, .5, .6, .7]) for (const x of [.3, .4, .5, .6, .7]) { const c = at(x, y, .56), v = detail(scene.st, c, .08) * (1 - .3 * Math.hypot(x - .5, y - .5)); if (v > most) { most = v; solid = c; } }
+    const near = tap ? [.5, .34, .7].map(s => [at(tap.x, tap.y, s)]) : [...(P ? P.ideas.slice(0, 2).map(i => [i.crop, .08 * sure]) : []), ...(solid ? [[solid]] : []), ...(f ? [[at(f.x, f.y, .5)], [at(f.x, f.y, .7)]] : []), [at(.5, .48, .76)]];
     await Promise.all([first, all(near)]);
     if (!tap) { // Die vielversprechendsten Stellen zuerst, möglichst verschieden
       const grid = []; for (const y of [.25, .5, .75]) for (const x of [.25, .5, .75]) grid.push(at(x, y, .5)); if (zoom > .7) grid.push(at(.5, .4, .74), at(.5, .6, .74));
